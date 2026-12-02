@@ -306,6 +306,7 @@ wellDefinedTriangulation = (M, tri) -> (
     m := numRows M;
     if #tri == 0 then return false;                    -- no simplices
     if not all(tri, t -> #t == m) then return false;   -- wrong simplex size
+    tri = apply(tri, sort);  -- walls are keyed by vertex set, so sort each simplex
     if any(tri, t -> det(M_t) == 0) then return false;  -- degenerate simplex
     -- step 2: wall-balance.  group the apex vertices by wall (each
     -- (m-1)-subset of some simplex), then check each wall.
@@ -1028,10 +1029,11 @@ flipGraph(Matrix, List) := HashTable => opts -> (Amat, triang) -> (
         Strategy => opts.Strategy)
     )
 
--- Secondary fan: the flipGraph of fine regular triangulations of A,
--- augmented with each triangulation's secondaryCone in a shared
--- DegreeMatrix Q.  Returns a HashTable with keys
---   Triangulations  -- list of fine regular triangulations of A
+-- Secondary fan: the flipGraph of the regular triangulations of A (only
+-- those with the support of the seed if Fine => true), augmented with each
+-- triangulation's secondaryCone in a shared DegreeMatrix Q.  Returns a
+-- HashTable with keys
+--   Triangulations  -- list of regular triangulations of A
 --   Edges           -- list of (i, j, circuit) flips between them
 --   Cones           -- list of integer matrices, one per triangulation,
 --                      each giving the inequalities of the corresponding
@@ -1039,6 +1041,7 @@ flipGraph(Matrix, List) := HashTable => opts -> (Amat, triang) -> (
 --   DegreeMatrix    -- the Q used (so callers can lift t in (N-d)-coords
 --                      back to weights w in N-coords via solve(Q, t))
 secondaryFan = method(Options => {
+        Fine => false,
         Limit => infinity,
         DegreeMatrix => null,
         Strategy => Topcom
@@ -1048,7 +1051,7 @@ secondaryFan Triangulation := HashTable => opts -> T -> (
     G := flipGraph(T,
         Limit => opts.Limit,
         RegularOnly => true,
-        Fine => true,
+        Fine => opts.Fine,
         Strategy => opts.Strategy);
     cones := apply(G.Triangulations, Ti -> secondaryCone(Ti, DegreeMatrix => Q));
     hashTable {
@@ -2538,6 +2541,7 @@ doc ///
     secondaryFan
     (secondaryFan, Triangulation)
     (secondaryFan, Matrix)
+    [secondaryFan, Fine]
     [secondaryFan, Limit]
     [secondaryFan, DegreeMatrix]
     [secondaryFan, Strategy]
@@ -2549,9 +2553,16 @@ doc ///
     F = secondaryFan A
   Inputs
     T:Triangulation
-      a fine regular triangulation; used as the BFS seed
+      a regular triangulation; the search over bistellar flips starts here
     A:Matrix
-      a configuration matrix; the seed is then {\tt regularFineTriangulation A}
+      a configuration matrix; the search starts at {\tt regularFineTriangulation A}
+    Fine => Boolean
+      if false (the default), all regular triangulations are enumerated,
+      giving the whole secondary fan.  If true, only flips that keep the
+      set of used points are taken, so if the starting triangulation is
+      fine, the result consists
+      of the fine regular triangulations: the part of the secondary fan
+      where every point is used
     Limit => ZZ
       maximum number of triangulations to enumerate (default {\tt infinity})
     DegreeMatrix => Matrix
@@ -2561,25 +2572,28 @@ doc ///
     Strategy => String
       either {\tt Engine} (uses @TO isRegularTriangulation@,
       no subprocess) or {\tt Topcom} (default) (uses
-      @TO topcomIsRegularTriangulation@) for the regularity test in the
-      flip-graph BFS
+      @TO topcomIsRegularTriangulation@) for testing the regularity of
+      each triangulation found
   Outputs
     F:HashTable
       with keys {\tt Triangulations}, {\tt Edges}, {\tt Cones},
       {\tt DegreeMatrix}: see Description
   Description
     Text
-      Returns a flip-graph-shaped representation of the secondary fan
-      restricted to fine regular triangulations.  Each fine regular
-      triangulation gives a maximal cone of the fan; adjacent cones
-      (sharing a wall) correspond to triangulations connected by a
-      bistellar flip.  Non-fine subdivisions live on lower-dimensional
-      faces and are not enumerated by this function.
+      Returns a flip-graph-shaped representation of the secondary fan.
+      Each regular triangulation, fine or not, gives a maximal
+      (full-dimensional) cone of the fan; adjacent cones (sharing a wall)
+      correspond to triangulations connected by a bistellar flip.
+      Regular subdivisions that are not triangulations give the
+      lower-dimensional cones, and are not enumerated.  With
+      {\tt Fine => true}, only the cones of fine triangulations are
+      computed; their union is a convex cone, but in general not the
+      whole space.
     Text
       The returned hash table has four entries:
     Text
-      $\bullet$ {\tt Triangulations}: list of fine regular triangulations
-      reached from the seed.
+      $\bullet$ {\tt Triangulations}: list of the regular triangulations
+      reached from the starting triangulation.
     Text
       $\bullet$ {\tt Edges}: list of triples {\tt (i, j, circuit)} giving
       the bistellar flips, in the same format as @TO flipGraph@.
@@ -2599,10 +2613,11 @@ doc ///
       # F.Edges
       F.DegreeMatrix
       first F.Cones
+      # (secondaryFan(A, Fine => true)).Triangulations
   Caveat
-    The flip-graph BFS only enumerates triangulations reachable from the
-    seed via support-preserving flips ({\tt Fine => true}).  Pass
-    {\tt Limit => N} to bound the search on large examples.
+    The rows of each cone matrix may include redundant inequalities (see
+    @TO secondaryCone@).  The number of regular triangulations grows
+    quickly; pass {\tt Limit => N} to bound the search on large examples.
   SeeAlso
     flipGraph
     secondaryCone
@@ -3722,11 +3737,11 @@ M = secondaryCone Tv
 restart
 needsPackage "Triangulations"
 *-
-"TEST" -- secondaryFan is not yet exported or debugged.
-///
+TEST ///
 -- secondaryFan and the engine/topcom Strategy switch produce identical
 -- flipGraph data on a small example.  Cones are full-dim (we asked for
 -- regular triangulations only) and live in the same Q-coords.
+debug Triangulations -- secondaryFan, interiorLatticePoint are not exported
 A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
 Feng = secondaryFan(A, Strategy => Engine)
 Ftc  = secondaryFan(A, Strategy => Topcom)
@@ -3740,6 +3755,24 @@ assert all(Feng.Cones, M -> numcols M == nQ)
 assert all(Feng.Cones, M -> interiorLatticePoint M =!= null)
 -- Each edge connects two adjacent (different) triangulations.
 assert all(Feng.Edges, e -> e#0 != e#1 and e#0 < # Feng.Triangulations and e#1 < # Feng.Triangulations)
+
+-- Fine => false (default): all regular triangulations, as topcom finds them.
+-- Fine => true: only the fine ones.
+regularTris = fine -> set((allTriangulations(A, RegularOnly => true, Fine => fine))/max)
+assert(set(Ftc.Triangulations/max) === regularTris false)
+Ffine = secondaryFan(A, Fine => true)
+assert(set(Ffine.Triangulations/max) === regularTris true)
+assert(#Ffine.Triangulations < #Ftc.Triangulations)
+
+-- The full fan is complete with no overlaps: each weight vector lies in some
+-- closed cone, and in at most one open cone.  (Points are in Q-coordinates.)
+Q = Ftc.DegreeMatrix
+inClosed = (M, t) -> all(flatten entries (M * t), x -> x >= 0)
+inOpen = (M, t) -> all(flatten entries (M * t), x -> x > 0)
+setRandomSeed 0
+weights = for k from 1 to 50 list transpose matrix {for i from 1 to numcols A list random(-100, 100)}
+assert all(weights, w -> any(Ftc.Cones, M -> inClosed(M, Q * w)))
+assert all(weights, w -> number(Ftc.Cones, M -> inOpen(M, Q * w)) <= 1)
 ///
 
 -*
@@ -4026,6 +4059,10 @@ TEST /// -- isWellDefined: topcom-free, uniform over all configuration types.
   assert(not isWellDefined(V, {{0,1,2},{0,1,3}}))          -- overlap
   assert(not isWellDefined(V, {{0,1,2,3}}))                -- wrong simplex size
 
+  -- The vertex order within a simplex is irrelevant.
+  assert isWellDefined(V, {{0,1,2},{2,1,3}})
+  assert isWellDefined(P2, {{1,0},{2,1},{0,2}})
+
   -- Cross-check topcom where topcom is reliable (point set).
   assert(isWellDefined(V, {{0,1,2},{1,2,3}}) == topcomIsTriangulation(V, {{0,1,2},{1,2,3}}))
   assert(isWellDefined(V, {{0,1,2}}) == topcomIsTriangulation(V, {{0,1,2}}))
@@ -4082,7 +4119,39 @@ TEST ///
     {{2, 6}, {3, 4}, {0, 0, 1, -1, -1, 0, 1}}
     }
   assert(set wallCircuits t === wallAns)
-  (wallCircuits t)/last//matrix -- rows are the secondary cone hyperplanes (in QQ^n), n = 7.
+  -- The 7 wall inequalities include redundant ones: the secondary cone
+  -- {t : Mc*t >= 0} has 4 facets, one for each regular flip of t.
+  Mc = secondaryCone t
+  assert(numrows Mc == 7)
+  assert(numrows halfspaces coneFromHData(-Mc) == 4)
+  assert(#select(neighbors(t, Fine => false), n -> isRegularTriangulation n#1) == 4)
+-*
+  secC = coneFromHData M
+  peek secC.cache
+  rays secC
+  debug Core
+  rawLatticePoints(M, zerovec, bound, ...
+  
+  matrix map(ZZ, rawLatticePoints(raw(-M), raw map(ZZ^7, ZZ^1, splice{7:{1}}), 1, 1000, 100000))
+  entries transpose (M * oo)
+  select(oo, x -> all(x, a -> a >= 1))
+
+  secC1 = secondaryCone t
+  --
+  drop(flatten entries matrix map(RR_53, rawConeInteriorPoint(raw (-secC1))), 2)
+  lift(matrix{2 * oo}, QQ)
+  
+
+  -- let's check on weights for this secondary cone.
+  regularTriangulationWeights
+  topcomRegularTriangulationWeights
+  topcomRegularTriangulationWeights t
+  w = {1, 0, 2, 0, 1, 0, 0} -- value from topcom
+  regularSubdivision(transpose matrix myrays, matrix{w}) -- totally wrong for fans...
+  (transpose matrix myrays) || matrix {w}
+  convexHull oo
+  topcomRegularTriangulation
+*-  
 ///
 end----------------------------------------------------
 

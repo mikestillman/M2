@@ -27,6 +27,7 @@ newPackage(
             "Topcom", 
             "Polyhedra" -- really only needed for `regularSubdivision`, `isPointed`?
             },
+        AuxiliaryFiles => true, -- Triangulations/: notes, e.g. proofs of algorithms
         DebuggingMode => false
         )
 
@@ -247,76 +248,31 @@ vectors Triangulation := List => T -> T.vectors
 max Triangulation := List => T -> T.max
 matrix Triangulation := opts -> T -> T.cache.matrix
 
--- isWellDefined -- topcom-free test that a set of max simplices really
--- triangulates its point/vector configuration.  Uniform over point sets,
--- acyclic (pointed) vector configs, and totally cyclic (complete-fan)
--- vector configs; uses only engine linear algebra (det, syz), no Polyhedra.
---
--- Setup.  Let m = numRows M.  A vector configuration in R^m is used as is,
--- so m is its ambient dimension.  A point set of dimension d is first
--- homogenized (a row of 1's is appended), giving m = d+1 rows.  Either way
--- each max simplex t is an m-subset of the columns, spanning the
--- full-dimensional cone posHull(M_t).  A valid triangulation is a set of
--- such cones that
---   (a) meet face-to-face (no overlaps) and
---   (b) cover posHull(M) (no gaps),
--- where posHull(M) is the whole space in the totally cyclic case.
---
--- Let N(u) = number of max cones containing a generic direction u; a valid
--- triangulation is exactly N == 1 throughout the interior of posHull(M).
---
--- Algorithm.
---   1. Full-dimensional: each t has m columns and det(M_t) != 0.  (A wrong
---      size or degenerate simplex means T is not well defined -> false, not
---      an error.)
---   2. Wall-balance.  A wall w is an (m-1)-subset of some t; its columns M_w
---      are independent (by step 1), so the orthogonal complement is a line,
---      spanned by the wall normal phi = syz(transpose M_w) (the wall's
---      circuit).  Let s_i = phi . M_i for every column i of the *whole*
---      configuration; the two open halfspaces phi>0 and phi<0 split the
---      points (s_i=0 lies on the wall's hyperplane and counts for neither
---      side).  For a simplex meeting w the apex a = t\w has s_a != 0 (a is
---      off the hyperplane), so it lies on one side; let P, N count the
---      simplices at w on the + and - side.  Require
---          some point has s_i > 0  ==>  P == 1
---          some point has s_i < 0  ==>  N == 1
---   3. Cover anchor.  Let u0 be the barycenter of the first simplex (sum of
---      its generators): u0 is in the *open* cone of that simplex.  Require
---      that exactly one max cone contains u0 (solve M_t x = u0, all x >= 0).
---
--- Why steps 2+3 give N == 1 (hence exactly (a)+(b)).  Crossing a wall w, N
--- changes only by (simplices with facet w on the entered side) minus (those
--- on the left side); step 2 makes this change 0 across every interior wall
--- (both sides populated: P == N == 1) and, at a boundary wall of a pointed
--- posHull(M), the empty outer side has no simplex while the inner side has
--- one -- exactly what is needed and no cone outside posHull(M).  So N is
--- constant on the connected interior of posHull(M); step 3 pins that
--- constant to 1 at u0.  Steps 2 alone would leave the constant free in the
--- totally cyclic case (no boundary to anchor N=0 outside), where a k-fold
--- cover -- e.g. the union of two fans on disjoint rays -- has every wall
--- balanced; step 3 rules that out.  A gap makes some interior wall have a
--- populated side with no simplex (P==0 or N==0), caught by step 2; an
--- overlap sharing a wall gives P>=2 or N>=2, also step 2; an overlap not
--- sharing a wall raises N above 1, caught by step 3.  Conversely a genuine
--- triangulation passes all three, so the test is exact.
---
--- wellDefinedTriangulation is the private core: M is the m-row config matrix
--- (already homogenized for a point set), tri a list of m-subsets.
+-- isWellDefined: exact test, without topcom, that a list of max simplices
+-- triangulates its configuration.  M has m rows (a point set is first
+-- homogenized), and each simplex is an m-subset of the columns.  The list is
+-- a triangulation iff
+--   (B) each simplex is a basis (det != 0);
+--   (W) for each wall w (an (m-1)-subset of a simplex) and each side of the
+--       hyperplane spanned by w: if some column of M lies strictly on that
+--       side, then exactly one simplex containing w lies on that side;
+--   (A) the sum of the columns of the first simplex lies in exactly one cone.
+-- Same test for point sets, pointed vector configurations and complete fans.
+-- Proof: Triangulations/isWellDefined-proof.md.
 wellDefinedTriangulation = (M, tri) -> (
     m := numRows M;
     if #tri == 0 then return false;                    -- no simplices
     if not all(tri, t -> #t == m) then return false;   -- wrong simplex size
     tri = apply(tri, sort);  -- walls are keyed by vertex set, so sort each simplex
-    if any(tri, t -> det(M_t) == 0) then return false;  -- degenerate simplex
-    -- step 2: wall-balance.  group the apex vertices by wall (each
-    -- (m-1)-subset of some simplex), then check each wall.
+    if any(tri, t -> det(M_t) == 0) then return false;  -- (B) fails
+    -- (W): group the remaining vertices ("apexes") by wall, then check each wall.
     wallApex := new MutableHashTable;
     for t in tri do for a in t do (
         w := select(t, x -> x != a);
         wallApex#w = (if wallApex#?w then wallApex#w else {}) | {a};
         );
     for w in keys wallApex do (
-        phi := syz transpose M_w;                  -- wall normal (circuit)
+        phi := syz transpose M_w;                  -- normal vector of the wall
         s := flatten entries (transpose phi * M);  -- phi . M_i, every column
         hasPos := any(s, x -> x > 0);
         hasNeg := any(s, x -> x < 0);
@@ -325,10 +281,9 @@ wellDefinedTriangulation = (M, tri) -> (
         if hasPos and P != 1 then return false;    -- gap or overlap on + side
         if hasNeg and N != 1 then return false;    -- gap or overlap on - side
         );
-    -- step 3: cover anchor.  u0 = barycenter of the first simplex is in its
-    -- open cone; a single cover contains it in exactly one max cone.  This
-    -- pins the (otherwise free, in the totally cyclic case) cover multiplicity
-    -- to 1, rejecting balanced multi-covers such as a union of two fans.
+    -- (A): u0 is in the interior of the first cone.  This rejects lists that
+    -- cover the configuration more than once, e.g. a union of two triangulations
+    -- with no walls in common.
     u0 := promote(M_(tri#0) * transpose matrix {toList(m : 1)}, QQ);
     covers := number(tri, t -> all(flatten entries solve(promote(M_t, QQ), u0), x -> x >= 0));
     if covers != 1 then return false;
@@ -4062,6 +4017,14 @@ TEST /// -- isWellDefined: topcom-free, uniform over all configuration types.
   -- The vertex order within a simplex is irrelevant.
   assert isWellDefined(V, {{0,1,2},{2,1,3}})
   assert isWellDefined(P2, {{1,0},{2,1},{0,2}})
+
+  -- (A) is needed for point sets too: two triangulations of the square with
+  -- edge midpoints that share no walls; their union covers the square twice.
+  Sq = transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,0},{0,1},{2,1},{1,2}}
+  T1 = {{0,4,5},{1,4,6},{3,6,7},{2,5,7},{4,6,7},{4,5,7}}
+  T2 = {{0,1,3},{0,2,3}}
+  assert(isWellDefined(Sq, T1) and isWellDefined(Sq, T2))
+  assert(not isWellDefined(Sq, T1 | T2))
 
   -- Cross-check topcom where topcom is reliable (point set).
   assert(isWellDefined(V, {{0,1,2},{1,2,3}}) == topcomIsTriangulation(V, {{0,1,2},{1,2,3}}))

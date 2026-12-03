@@ -79,18 +79,9 @@ export {
     }
 
 protect Cones
--- currently not exported:
---    "interiorLatticePoint"
---    "secondaryFan"
---    "naiveIsTriangulation"
---    "Cones"
-
--- Engine code (calls an LP solver), used by
--- isRegularTriangulation, regularTriangulationWeights.
--- interiorLatticePoint (which perhaps should go elsewhere).
--- coneFullDim, weightsFromConeAndQ
 importFrom_"Core" {"raw", "rawConeInteriorPoint"}
 
+-- Where to put this? This is really the homogenize...
 augment = method()
 augment Matrix := (A) -> (
     -- A is a matrix over ZZ
@@ -99,11 +90,6 @@ augment Matrix := (A) -> (
     ones := matrix {{n : 1}};
     A || ones
     )
-
--- also defined:
--- isRegularTriangulation T
--- regularTriangulationWeights T
--- naiveIsTriangulation T
 
 -- TODO: design decision:
 --   The "rays" or "vertices": stored as matrix or list?
@@ -117,79 +103,6 @@ toString Triangulation := T -> toString max T
 toExternalString Triangulation := T -> "triangulation(transpose matrix" | toExternalString vectors T | "," | toExternalString max T | ", Homogenize => false)"
 --expression Triangulation := X -> (describe Triangulation)#0
 --describe Triangulation := X -> describe max X
-
-
--- XXX working on this 15 June 2022.
--- Change all uses of fineStarTriangulation to return what?
--- Assumptions: A is a dxn matrix over the integers, or rationals.
---              convexHull A 
--- all columns of A should be boundary points (with the possible exception of the last column).
--- A can either contain the interior point to cone over, or not.
--- If it does contain it, I believe that no element of tri should use that index.
-
--- Returns: a new triangulation of the point set A | 0.
---  NOTE: not yet!  it currently returns a list of subsets, such that if one appends to each subset 
---    the number "numcols A", this will be a star triangulation.
---  NOTE: I'm not sure why this would need to be regular either...
-
-fineStarTriangulation = method(Options => {ConeIndex => null})
-fineStarTriangulation(Matrix, List) := List => opts -> (A, tri) -> (
-    coneindex := if opts.ConeIndex === null then 
-                     numcols A -- in this case, assume that the cone point is a new index, which would be 'numcols A'
-                 else if instance(opts.ConeIndex, ZZ) and opts.ConeIndex >= 0 and opts.ConeIndex <= numcols A + 1 then
-                     opts.ConeIndex
-                 else
-                     error "ConeIndex must be an index from 0 .. number of columns + 1...";
-    aA := augment A;
-    -- H := first halfspaces convexHull aA;
-    H := transpose(-(first fourierMotzkin aA));
-    myfacets := for e in entries H list (
-        positions(flatten entries(matrix {e} * aA), x -> x == 0)
-        );
-    sort unique flatten for f in tri list for g in myfacets list (
-        a := toList(set g * set f); 
-        if #a < numRows A then 
-            continue 
-        else 
-            sort append(a, coneindex)
-        )
-    )
-
--- TODO: is this really a regular triangulation?
--- I think it might be, as long as the cone index is not used in regularFineTriangulation.
-regularFineStarTriangulation = method(Options => options fineStarTriangulation)
-regularFineStarTriangulation Matrix := List => opts -> (A) ->
-    fineStarTriangulation(A, topcomRegularFineTriangulation A, opts)
-
--- For a non-acyclic vector configuration A whose columns all lie on the
--- boundary of conv(A) and whose origin is interior to conv(A), this
--- function computes a regular, fine, star fan triangulation of A:
---   1. regular fine triangulation of conv(A) (as a point configuration);
---   2. for each polytope simplex f and each boundary facet g of conv(A),
---      collect the intersection f ∩ g; keep those of size d (these are
---      the (d-1)-faces of f lying on ∂conv(A) -- equivalently, the
---      polytope-tri (d-1)-faces on the boundary of conv(A));
---   3. wrap as a vector-config Triangulation; the origin is the implicit
---      cone vertex and is not stored.
--- (This is `fineStarTriangulation` with the cone-index append step
--- omitted -- the omitted vertex is the implicit origin.)
-regularFineFanTriangulation = method()
-regularFineFanTriangulation Matrix := Triangulation => A -> (
-    polyTri := topcomRegularFineTriangulation A;  -- Homogenize=>true default
-    if polyTri === null then
-        error "topcom failed to triangulate conv(A)";
-    aA := augment A;
-    H := transpose(-(first fourierMotzkin aA));
-    myfacets := for e in entries H list (
-        positions(flatten entries(matrix {e} * aA), x -> x == 0)
-        );
-    tri := sort unique flatten for f in polyTri list for g in myfacets list (
-        a := toList(set g * set f);
-        if #a < numRows A then continue else sort a
-        );
-    triangulation(A, tri, Homogenize => false)
-    )
-
 
 -- naiveIsTriangulation is kept (unexported) as an alias for the wall-local
 -- test in isWellDefined (see wellDefinedTriangulation below).  Its former
@@ -247,6 +160,7 @@ vectors = method()
 vectors Triangulation := List => T -> T.vectors
 max Triangulation := List => T -> T.max
 matrix Triangulation := opts -> T -> T.cache.matrix
+Triangulation == Triangulation := Boolean => (S, T) -> S === T
 
 -- isWellDefined: exact test, without topcom, that a list of max simplices
 -- triangulates its configuration.  M has m rows (a point set is first
@@ -335,8 +249,6 @@ isWellDefined(Matrix, List) := Boolean => (A, tri) -> (
     wellDefinedTriangulation(M, tri)
     )
 
-Triangulation == Triangulation := Boolean => (S, T) -> S === T
-
 naiveIsTriangulation Triangulation := Boolean => T -> isWellDefined T
 
 -- isTriangulation is kept (unexported) as an alias for the wall-local test
@@ -345,6 +257,84 @@ naiveIsTriangulation Triangulation := Boolean => T -> isWellDefined T
 -- wrongly sized simplices.
 isTriangulation = method()
 isTriangulation(Matrix, List) := (M, tri) -> isWellDefined(M, tri)
+
+
+
+-- XXX working on this 15 June 2022.
+-- Change all uses of fineStarTriangulation to return what?
+-- Assumptions: A is a dxn matrix over the integers, or rationals.
+--              convexHull A 
+-- all columns of A should be boundary points (with the possible exception of the last column).
+-- A can either contain the interior point to cone over, or not.
+-- If it does contain it, I believe that no element of tri should use that index.
+
+-- Returns: a new triangulation of the point set A | 0.
+--  NOTE: not yet!  it currently returns a list of subsets, such that if one appends to each subset 
+--    the number "numcols A", this will be a star triangulation.
+--  NOTE: I'm not sure why this would need to be regular either...
+
+fineStarTriangulation = method(Options => {ConeIndex => null})
+fineStarTriangulation(Matrix, List) := List => opts -> (A, tri) -> (
+    coneindex := if opts.ConeIndex === null then 
+                     numcols A -- in this case, assume that the cone point is a new index, which would be 'numcols A'
+                 else if instance(opts.ConeIndex, ZZ) and opts.ConeIndex >= 0 and opts.ConeIndex <= numcols A + 1 then
+                     opts.ConeIndex
+                 else
+                     error "ConeIndex must be an index from 0 .. number of columns + 1...";
+    aA := augment A;
+    -- H := first halfspaces convexHull aA;
+    H := transpose(-(first fourierMotzkin aA));
+    myfacets := for e in entries H list (
+        positions(flatten entries(matrix {e} * aA), x -> x == 0)
+        );
+    sort unique flatten for f in tri list for g in myfacets list (
+        a := toList(set g * set f); 
+        if #a < numRows A then 
+            continue 
+        else 
+            sort append(a, coneindex)
+        )
+    )
+
+-- TODO: is this really a regular triangulation?
+-- I think it might be, as long as the cone index is not used in regularFineTriangulation.
+regularFineStarTriangulation = method(Options => options fineStarTriangulation)
+regularFineStarTriangulation Matrix := List => opts -> (A) ->
+    fineStarTriangulation(A, topcomRegularFineTriangulation A, opts)
+
+-- For a non-acyclic vector configuration A whose columns all lie on the
+-- boundary of conv(A) and whose origin is interior to conv(A), this
+-- function computes a regular, fine, star fan triangulation of A:
+--   1. regular fine triangulation of conv(A) (as a point configuration);
+--   2. for each polytope simplex f and each boundary facet g of conv(A),
+--      collect the intersection f ∩ g; keep those of size d (these are
+--      the (d-1)-faces of f lying on ∂conv(A) -- equivalently, the
+--      polytope-tri (d-1)-faces on the boundary of conv(A));
+--   3. wrap as a vector-config Triangulation; the origin is the implicit
+--      cone vertex and is not stored.
+-- (This is `fineStarTriangulation` with the cone-index append step
+-- omitted -- the omitted vertex is the implicit origin.)
+regularFineFanTriangulation = method()
+regularFineFanTriangulation Matrix := Triangulation => A -> (
+    polyTri := topcomRegularFineTriangulation A;  -- Homogenize=>true default
+    if polyTri === null then
+        error "topcom failed to triangulate conv(A)";
+    aA := augment A;
+    H := transpose(-(first fourierMotzkin aA));
+    myfacets := for e in entries H list (
+        positions(flatten entries(matrix {e} * aA), x -> x == 0)
+        );
+    tri := sort unique flatten for f in polyTri list for g in myfacets list (
+        a := toList(set g * set f);
+        if #a < numRows A then continue else sort a
+        );
+    triangulation(A, tri, Homogenize => false)
+    )
+
+
+
+
+
 
 -- isRegularTriangulation tests whether the secondary cone of (A, tri) has
 -- nonempty interior, via the engine LP rawConeInteriorPoint.  This avoids

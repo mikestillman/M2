@@ -259,50 +259,79 @@ matrix Triangulation := opts -> T -> T.cache.matrix
 --   (A) the sum of the columns of the first simplex lies in exactly one cone.
 -- Same test for point sets, pointed vector configurations and complete fans.
 -- Proof: Triangulations/isWellDefined-proof.md.
-wellDefinedTriangulation = (M, tri) -> (
+-- triangulationProblem(M, tri): null if tri triangulates the columns of M
+-- (see the comment above), otherwise a String saying why not.
+triangulationProblem = (M, tri) -> (
     m := numRows M;
-    if #tri == 0 then return false;                    -- no simplices
-    if not all(tri, t -> #t == m) then return false;   -- wrong simplex size
+    n := numColumns M;
+    if #tri == 0 then return "the list of simplices is empty";
+    for t in tri do (
+        if #t != m then
+            return "simplex "|toString t|" has "|#t|" elements, but should have "|m;
+        if not all(t, i -> instance(i, ZZ) and 0 <= i and i < n) then
+            return "simplex "|toString t|" has an index outside the range 0.."|n-1;
+        );
     tri = apply(tri, sort);  -- walls are keyed by vertex set, so sort each simplex
-    if any(tri, t -> det(M_t) == 0) then return false;  -- (B) fails
+    if #unique tri < #tri then (
+        dup := first select(tri, t -> number(tri, t' -> t' == t) > 1);
+        return "simplex "|toString dup|" occurs more than once");
+    -- (B)
+    for t in tri do if det(M_t) == 0 then
+        return "the columns of simplex "|toString t|" are linearly dependent";
     -- (W): group the remaining vertices ("apexes") by wall, then check each wall.
     wallApex := new MutableHashTable;
     for t in tri do for a in t do (
         w := select(t, x -> x != a);
         wallApex#w = (if wallApex#?w then wallApex#w else {}) | {a};
         );
-    for w in keys wallApex do (
+    for w in sort keys wallApex do (
         phi := syz transpose M_w;                  -- normal vector of the wall
         s := flatten entries (transpose phi * M);  -- phi . M_i, every column
-        hasPos := any(s, x -> x > 0);
-        hasNeg := any(s, x -> x < 0);
-        P := number(wallApex#w, a -> s#a > 0);
-        N := number(wallApex#w, a -> s#a < 0);
-        if hasPos and P != 1 then return false;    -- gap or overlap on + side
-        if hasNeg and N != 1 then return false;    -- gap or overlap on - side
-        );
+        for sgn in {1, -1} do (
+            onSide := select(n, i -> sgn * s#i > 0);   -- columns strictly on this side
+            if #onSide > 0 then (
+                apexes := select(wallApex#w, a -> sgn * s#a > 0);
+                if #apexes == 0 then (
+                    other := sort append(w, first wallApex#w);  -- a simplex on the other side
+                    return "simplex "|toString other|" has no neighbor across its facet "
+                        |toString w|", but column "|toString first onSide
+                        |" lies on that side (a gap)");
+                if #apexes > 1 then
+                    return "simplices "|toString sort append(w, apexes#0)|" and "
+                        |toString sort append(w, apexes#1)
+                        |" lie on the same side of their common facet "
+                        |toString w|" (they overlap)";
+                )));
     -- (A): u0 is in the interior of the first cone.  This rejects lists that
     -- cover the configuration more than once, e.g. a union of two triangulations
     -- with no walls in common.
     u0 := promote(M_(tri#0) * transpose matrix {toList(m : 1)}, QQ);
-    covers := number(tri, t -> all(flatten entries solve(promote(M_t, QQ), u0), x -> x >= 0));
-    if covers != 1 then return false;
-    true
+    others := select(drop(tri, 1), t ->
+        all(flatten entries solve(promote(M_t, QQ), u0), x -> x >= 0));
+    if #others > 0 then
+        return "an interior point of simplex "|toString tri#0|" also lies in simplex "
+            |toString first others|" (the simplices cover some region more than once)";
+    null
+    )
+
+-- wellDefinedTriangulation(M, tri): true if tri triangulates the columns of M.
+-- If not, and debugLevel > 0, the reason is printed.
+wellDefinedTriangulation = (M, tri) -> (
+    p := triangulationProblem(M, tri);
+    if p =!= null and debugLevel > 0 then printerr("isWellDefined: "|p);
+    p === null
     )
 
 isWellDefined Triangulation := Boolean => T -> wellDefinedTriangulation(matrix T, max T)
 
 -- isWellDefined(Matrix, List): the same test at the (config matrix,
 -- simplices) level.  The simplex size selects point set vs vector config
--- exactly as `triangulation` does (size numRows A + 1 homogenizes; size
--- numRows A uses A as is); any other size cannot be a triangulation.
+-- exactly as `triangulation` does: if all simplices have numRows A + 1
+-- elements, A is homogenized; otherwise A is used as is, and simplices of
+-- the wrong size are reported by triangulationProblem.
 isWellDefined(Matrix, List) := Boolean => (A, tri) -> (
-    if #tri == 0 then return false;
     d := numRows A;
-    sizes := unique(tri/length);
-    M := if sizes === {d+1} then augment A
-         else if sizes === {d} then A
-         else return false;
+    M := if #tri > 0 and all(tri, t -> #t == d+1) then augment A else A;
     wellDefinedTriangulation(M, tri)
     )
 
@@ -4039,6 +4068,54 @@ TEST /// -- isWellDefined: topcom-free, uniform over all configuration types.
   assert isWellDefined triangulation(M6, {{0,1},{1,2},{0,2}})
   assert isWellDefined triangulation(M6, {{3,4},{4,5},{3,5}})
   assert(not isWellDefined(M6, {{0,1},{1,2},{0,2},{3,4},{4,5},{3,5}}))
+///
+
+-*
+restart
+needsPackage "Triangulations"
+*-
+TEST /// -- triangulationProblem: the reason a list of simplices is not a triangulation.
+  debug Triangulations
+  -- reason(A, tri): the message for tri, at the (Matrix, List) level
+  -- (point set if each simplex has numRows A + 1 elements).
+  reason = (A, tri) -> (
+      d := numRows A;
+      M := if #tri > 0 and all(tri, t -> #t == d+1) then augment A else A;
+      triangulationProblem(M, tri))
+  -- hasReason(A, tri, s): the message for tri exists and contains s.
+  hasReason = (A, tri, s) -> (p := reason(A, tri); p =!= null and match(s, p))
+
+  V = transpose matrix {{0,0},{1,0},{0,1},{1,1}}  -- unit square
+  P2 = transpose matrix {{1,0},{0,1},{-1,-1}}      -- fan of P^2
+  Sq = transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,0},{0,1},{2,1},{1,2}}
+  T1 = {{0,4,5},{1,4,6},{3,6,7},{2,5,7},{4,6,7},{4,5,7}}
+  T2 = {{0,1,3},{0,2,3}}
+
+  -- triangulations: no message
+  assert(reason(V, {{0,1,2},{1,2,3}}) === null)
+  assert(reason(P2, {{0,1},{1,2},{0,2}}) === null)
+  assert(reason(Sq, T1) === null and reason(Sq, T2) === null)
+
+  -- one test per kind of failure
+  assert hasReason(V, {}, "empty")
+  assert hasReason(V, {{0,1,2},{1,2}}, "should have")              -- mixed sizes
+  assert hasReason(V, {{-1,0,1}}, "outside the range")              -- used to pass
+  assert hasReason(V, {{0,1,4}}, "outside the range")
+  assert hasReason(P2, {{0,1},{1,2},{0,2},{1,0}}, "more than once")
+  assert hasReason(transpose matrix {{0,0},{1,0},{2,0},{0,1}}, {{0,1,2},{1,2,3}}, "dependent")
+  assert hasReason(V, {{0,1,2}}, "gap")
+  assert hasReason(P2, {{0,1},{1,2}}, "gap")
+  assert hasReason(V, {{0,1,2},{0,1,3}}, "overlap")
+  assert hasReason(Sq, T1 | T2, "more than once")                   -- (A)
+
+  -- the messages name the simplices and the facet involved
+  assert(reason(V, {{0,1,2},{0,1,3}}) ==
+      "simplices {0, 1, 2} and {0, 1, 3} lie on the same side of their common facet {0, 1} (they overlap)")
+
+  -- isWellDefined prints the reason when debugLevel > 0, and still returns false
+  debugLevel = 1
+  assert(not isWellDefined(V, {{0,1,2}}))
+  debugLevel = 0
 ///
 
 -*

@@ -34,9 +34,11 @@ newPackage(
 BENCHMARK = str -> null -- set to `TEST str` if you wish to run these longer tests
 
 export {
+    -- code to be moved to Topcom
+    "Chirotope",
+    
     -- types defined here
     "Triangulation",
-    "Chirotope",
 
     "triangulation",
     "vectors",
@@ -81,6 +83,137 @@ export {
 protect Cones
 importFrom_"Core" {"raw", "rawConeInteriorPoint"}
 
+-----------------------------------------------------------
+-- Chirotope code.  This could potentially go elsewhere? --
+-----------------------------------------------------------
+Chirotope = new Type of HashTable
+
+chirotope = method(Options => {Homogenize => true})
+chirotope String := Chirotope => opts -> s -> (
+    new Chirotope from {
+        cache => new CacheTable,
+        symbol String => s
+        }
+    )
+chirotope Matrix := Chirotope => opts -> A -> (
+    chirotope chirotopeString(A, Homogenize => opts.Homogenize)
+    )
+
+toString Chirotope := String => OM -> OM.String
+
+naiveChirotope = method(Options => {Homogenize => true})
+naiveChirotope Matrix := Chirotope => opts -> A -> (
+    chirotope naiveChirotopeString(A, Homogenize => opts.Homogenize)
+    )
+
+Chirotope == Chirotope := Boolean => (C, D) -> toString C === toString D
+---- end of Chirotope code --------------------------------
+
+------------------------------------------------------------------------
+-- coneInteriorLatticePoint code, taken from StringTorics/MyPolyhedra --
+-- this code will move.  It is just here until locations settle --------
+-- For now, this code is not exported ----------------------------------
+-- If the code here needs to change, also change it in StringTorics/MyPolyhedra.m2
+------------------------------------------------------------------------
+-- coneInteriorLatticePoint A
+--   A: m x n matrix over ZZ (or QQ); each ROW is an inequality A_i x <= 0
+--     of the cone C = {x in RR^n | A x <= 0}.
+--   Decides whether C is strictly feasible, i.e. whether there is x with
+--   A x < 0 in every row (equivalently: C is full dimensional and A has no
+--   zero row).  "Interior" here always means this: it depends on A, not just
+--   on the set C.  E.g. for n = 0 and m > 0 the answer is false, although
+--   C = RR^0 is open in RR^0.
+--   Uses an LP (rawConeInteriorPoint, via glpk) in floating
+--   point, then rounds, and verifies the answer exactly over ZZ.
+--   Returns one of
+--     {true,  v}  v in ZZ^n (a list), A v < 0 in every row.  If m > 0, then
+--                 gcd(v) = 1; if m = 0, then v = 0 (and v = {} if n = 0).
+--     {false, y}  y in ZZ^m (a list), y >= 0, y != 0, y^T A = 0 (Gordan
+--                 certificate: no x has A x < 0).
+--     {null,  r}  the LP's floating answer could not be made exact;
+--                 r is the raw list {flag, tStar, ...} from rawConeInteriorPoint.
+--   Only {true,_} and {false,_} are certified; {null,_} is a numerical failure.
+-- For heft vectors: if degs are the degrees (a list of lists), then
+--   coneInteriorLatticePoint matrix degs = {true, v} means -v is a heft vector.
+
+-- private helpers (cilp: coneInteriorLatticePoint helper functions)
+cilpExactInterior := (A, x, tStar) -> (
+    -- A: matrix over ZZ, x: list of RR with A x <= -tStar, tStar > 0.
+    -- With v = x/tStar, A v <= -1, so A round(s v) <= -s + |A_i|_1/2 < 0
+    -- once s > max_i |A_i|_1/2 (ignoring floating error).
+    v := apply(x, a -> a/tStar);
+    B := 1 + (max apply(entries A, r -> sum(r, abs))) // 2;
+    scales := join(toList(1 .. min(B, 20)), {B, 2*B, 4*B});
+    for s in scales do (
+        w := apply(v, a -> round(s*a));
+        if all(flatten entries(A * transpose matrix{w}), a -> a < 0) then (
+            g := gcd w;
+            if debugLevel > 0 then
+                << "-- coneInteriorLatticePoint: scale " << s << " (bound " << B << ")" << endl;
+            return apply(w, a -> a // g)
+            )
+        );
+    null)
+
+cilpExactCertificate := (A, y) -> (
+    -- A: m x n matrix over ZZ, y: list of RR, y >= 0, y^T A ~ 0.
+    -- Returns z in ZZ^m, z >= 0, z != 0, z^T A == 0 exactly, or null.
+    m := numRows A;
+    isCert := z -> z =!= null and all(z, a -> a >= 0) and any(z, a -> a > 0)
+                  and matrix{z} * A == 0;
+    ymax := max y;
+    if ymax <= 0 then return null;
+    S := positions(y, a -> a > 1e-9 * ymax);
+    expand := zS -> (
+        h := hashTable apply(#S, i -> S#i => zS#i);
+        apply(m, i -> if h#?i then h#i else 0));
+    -- (a) the kernel of A_S^T is usually 1-dimensional (y is an LP vertex).
+    K := syz transpose A^S;
+    if numColumns K == 1 then (
+        k := flatten entries K;
+        if all(k, a -> a < 0) then k = - k;
+        z := expand k;
+        if isCert z then (g := gcd z; return apply(z, a -> a // g))
+        );
+    -- (b) otherwise, rationalize y_S directly.
+    ymin := min apply(S, i -> y#i);
+    for d from 1 to 1000 do (
+        zS := apply(S, i -> round(d * y#i / ymin));
+        z := expand zS;
+        if isCert z then (g := gcd z; return apply(z, a -> a // g))
+        );
+    null)
+
+coneInteriorLatticePoint = method()
+coneInteriorLatticePoint Matrix := List => A -> (
+    R := ring A;
+    if R === QQ then (
+        -- scale each row by a positive integer; this does not change the cone.
+        A = matrix apply(entries A, r -> (
+                d := lcm apply(r, a -> denominator a);
+                apply(r, a -> lift(d*a, ZZ))))
+        )
+    else if R =!= ZZ then error "coneInteriorLatticePoint: expected a matrix over ZZ or QQ";
+    m := numRows A;
+    n := numColumns A;
+    -- edge cases: (glpk aborts M2 on a 0-row problem)
+    if m == 0 then return {true, toList(n : 0)};
+    if n == 0 then return {false, {1} | toList(m-1 : 0)};
+    resp := flatten entries map(RR, rawConeInteriorPoint raw A);
+    tStar := resp#1;
+    vec := drop(resp, 2);
+    result := if resp#0 == 1 then (
+        v := cilpExactInterior(A, vec, tStar);
+        if v =!= null then {true, v}
+        )
+    else (
+        y := cilpExactCertificate(A, vec);
+        if y =!= null then {false, y}
+        );
+    if result === null then {null, resp} else result
+    )
+-- end of coneInteriorLatticePoint code --------------------------------
+
 -- Where to put this? This is really the homogenize...
 augment = method()
 augment Matrix := (A) -> (
@@ -96,7 +229,6 @@ augment Matrix := (A) -> (
 --   Store list as vector configuration (i.e. homogenized?)
 --   Accessors: max, rays?
 Triangulation = new Type of HashTable
-Chirotope = new Type of HashTable
 
 net Triangulation := T -> "triangulation " | net max T
 toString Triangulation := T -> toString max T
@@ -598,32 +730,6 @@ delaunayWeights Matrix := (A) -> (
 
 delaunaySubdivision = method()
 delaunaySubdivision Matrix := A -> regularSubdivision(A, delaunayWeights A)
-
------------------------------------------------------------
--- Chirotope code.  This could potentially go elsewhere? --
------------------------------------------------------------
-
-chirotope = method(Options => {Homogenize => true})
-
-chirotope String := Chirotope => opts -> s -> (
-    new Chirotope from {
-        cache => new CacheTable,
-        symbol String => s
-        }
-    )
-
-toString Chirotope := String => OM -> OM.String
-
-chirotope Matrix := Chirotope => opts -> A -> (
-    chirotope chirotopeString(A, Homogenize => opts.Homogenize)
-    )
-
-naiveChirotope = method(Options => {Homogenize => true})
-naiveChirotope Matrix := Chirotope => opts -> A -> (
-    chirotope naiveChirotopeString(A, Homogenize => opts.Homogenize)
-    )
-
-Chirotope == Chirotope := Boolean => (C, D) -> toString C === toString D
 
 --------------------------------------
 -- Flips and triangulations ----------
@@ -4183,6 +4289,84 @@ TEST ///
   topcomRegularTriangulation
 *-  
 ///
+
+BENCHMARK /// -- mike test of first set of functions, in progress.
+restart
+  needsPackage "Triangulations"
+  needsPackage "ReflexivePolytopesDB"
+  needsPackage "StringTorics"
+
+  -- this one takes too long.
+  --kreuzerSkarke(10, Limit => 20)
+  -- tope = KSEntry "4 9  M:25 9 N:15 7 H:10,22 [-24] id:10
+  --  1   0   2  -1   1   0  -2  -3  -1
+  --  0   1   3   0   2   1  -5  -6   0
+  --  0   0   4  -1   3   0  -4  -5  -1
+  --  0   0   0   0   0   2  -2  -2   2"
+
+  tope = KSEntry "4 15  M:32 15 N:12 11 H:7,25 [-36] id:7
+   1   0   0   1  -1   1  -2   0  -2   1  -1   2  -3   0  -1
+   0   1   0   1  -2   3  -3   2  -3   2  -1   3  -4   0   1
+   0   0   1   0  -1   0   0   0  -1   0   1   1  -2   2  -1
+   0   0   0   2  -2   3  -3   1  -3   3  -1   5  -5   1  -1"
+  Q = reflexive tope
+  netList annotatedFaces Q
+  A = transpose matrix rays Q
+  A1 = A | transpose matrix{{0,0,0,0}}
+  Ts = elapsedTime allTriangulations(A, Homogenize => false); -- not good
+  t0 = regularFineTriangulation(A, Homogenize => false)
+  t1 = someTriangulation A
+  t2 = regularFineFanTriangulation A
+  regularFineTriangulation A -- need to add in origin?
+
+  -- functions from StringTorics which call stuff here.
+  s1 = triangulation(rays Q, findOneFRST Q)
+  isWellDefined s1
+  elapsedTime S1 = findAllFRSTs Q; -- 246 sec, 1358 triangulations
+  elapsedTime for s in S1 list isWellDefined triangulation(rays Q, s) -- 16.6 sec
+  -- problem: findAllSimplicialFans calls on NormalToricVarieties for isProjective, which is quite slow (but measure that).
+  elapsedTime S2 = findAllSimplicialFans(transpose matrix rays Q, RegularOnly => false); -- 2.8 sec
+  assert(#S2 === 11094) -- not sure if this is correct, but if it changes, we should know!
+  elapsedTime S2regtopcom = for s in S2 list elapsedTime if isRegularTriangulation triangulation(rays Q, s) then s else continue; -- about 5-10 times slower than the next line, probably
+  elapsedTime S2reg = for s in S2 list elapsedTime if isRegularTriangulation(triangulation(rays Q, s), Strategy => Engine) then s else continue; -- 93 sec
+
+  elapsedTime S3 = findAllFRVTs Q;
+  methods findAllFRVTs
+  options findAllFRVTs
+
+  code 0
+  
+
+  
+  XXX
+  
+
+
+
+  X = makeCY Q;
+  s = triangulation(rays X, max X)
+  assert isWellDefined s
+  s == s1
+  s == t0
+  assert(t0 === t1)
+  assert(t2 === t1)
+  assert isWellDefined t0
+
+  elapsedTime T1s = generateTriangulations(A, Homogenize => false, Limit => 50000)
+  T2s = generateTriangulations(A1, Homogenize => true, Limit => 10000); 
+
+  -- Hmmm, let's take a smaller example.
+  
+  netList annotatedFaces Q
+  matrix tope
+  P = convexHull matrix tope
+  vertices P
+  P' = polar P
+  vertices P'
+
+
+///
+
 end----------------------------------------------------
 
 restart

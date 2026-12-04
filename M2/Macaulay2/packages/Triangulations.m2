@@ -236,13 +236,6 @@ toExternalString Triangulation := T -> "triangulation(transpose matrix" | toExte
 --expression Triangulation := X -> (describe Triangulation)#0
 --describe Triangulation := X -> describe max X
 
--- naiveIsTriangulation is kept (unexported) as an alias for the wall-local
--- test in isWellDefined (see wellDefinedTriangulation below).  Its former
--- independent check -- convex-hull facets plus oriented circuits -- was
--- unreliable on non-fine and vector-configuration inputs.
-naiveIsTriangulation = method()
-naiveIsTriangulation(Matrix, List) := (A, tri) -> isWellDefined(A, tri)
-
 -- Allow both rays and points, i.e. homogenized A or not.
 -- Homogenize => null (default) auto-detects from max-simplex sizes:
 --   simplex size == numRows A     ⇒ vector configuration (no homogenization)
@@ -257,6 +250,8 @@ triangulation(Matrix, List) := Triangulation => opts -> (A, tri) -> (
         error "empty triangulation: expected at least one max simplex";
     if not all(tri, f -> all(f, p -> instance(p, ZZ))) then
         error "expected a list of list of integers";
+    if not all(tri, f -> all(f, p -> 0 <= p and p < numColumns A)) then
+        error("expected indices in the range 0..", numColumns A - 1);
     d := numRows A;
     sizes := unique(tri / length);
     if #sizes != 1 then
@@ -271,13 +266,12 @@ triangulation(Matrix, List) := Triangulation => opts -> (A, tri) -> (
         error("Homogenize => ", toString homog, " contradicts max simplex size ", sz, " for a ", d, "-row matrix");
     A1 := if homog then augment A else A;
     vecs := transpose entries A1;
-    sorted := tri//sort/sort; -- this sorts the triangulation
+    sorted := tri/sort//sort; -- sort each simplex, then the list of simplices
     T := new Triangulation from {
         cache => new CacheTable,
         symbol vectors => vecs,
         symbol max => sorted
         };
-    T.cache#"point set" = homog;
     T.cache.matrix = A1;
     T
    )
@@ -381,14 +375,6 @@ isWellDefined(Matrix, List) := Boolean => (A, tri) -> (
     wellDefinedTriangulation(M, tri)
     )
 
-naiveIsTriangulation Triangulation := Boolean => T -> isWellDefined T
-
--- isTriangulation is kept (unexported) as an alias for the wall-local test
--- in isWellDefined.  Its former check -- a convex-hull volume test plus
--- pairwise Polyhedra intersections -- was point-set only and errored on
--- wrongly sized simplices.
-isTriangulation = method()
-isTriangulation(Matrix, List) := (M, tri) -> isWellDefined(M, tri)
 
 
 
@@ -1388,8 +1374,11 @@ doc ///
       is an error.
   Outputs
     :Triangulation
-      A @TO Triangulation@ object.  Very little computation is performed.  The matrix and list representing
-      a triangulation is packaged into an object to make clear that it is a triangulation
+      A @TO Triangulation@ object.  Very little computation is performed:
+      the indices are checked to be in range, but not that $T$ is a
+      triangulation (use @TO (isWellDefined, Triangulation)@ for that).  A
+      point set is stored as its homogenized vector configuration
+      (see @TO (vectors, Triangulation)@ and @TO (matrix, Triangulation)@).
   Description
     Text
       The {\tt Homogenize} option determines how $A$ is interpreted, not
@@ -1854,7 +1843,6 @@ doc ///
       T = regularFineTriangulation A
       isWellDefined T
   SeeAlso
---    naiveIsTriangulation
     isRegularTriangulation
     triangulation
 ///
@@ -2003,10 +1991,6 @@ doc ///
     degreeMatrix
     "Topcom::topcomRegularTriangulationWeights"
 ///
-
--- naiveIsTriangulation and isTriangulation are unexported aliases for the
--- wall-local test documented at (isWellDefined, Triangulation); they carry
--- no separate documentation node.
 
 doc ///
   Key
@@ -3208,8 +3192,6 @@ TEST ///
 -- thus, the two versions of isRegularTriangulation appear to give the same answers, for about 1/8 cost...
   
 -- TODO: these take a long time.  Also, not sure how correct this routine is...!
-  --  assert elapsedTime all(for tri in set5 list naiveIsTriangulation tri) -- ouch: 19.0 sec, but all are true.
-  --  assert elapsedTime all(for tri in set4 list naiveIsTriangulation tri) -- ouch: 24.7 sec, but all are true.
 ///
 
 -*
@@ -3748,13 +3730,11 @@ TEST ///
 A = transpose matrix {{0,0},{1,0},{0,1},{1,1}}
 T1 = triangulation(A, {{0,1,2},{1,2,3}})
 assert(numRows matrix T1 == 3)             -- point set: augmented
-assert(T1.cache#"point set" === true)
 
 V = transpose matrix {{1,1,1,1},{0,1,1,1},{1,0,1,1},{1,1,0,1},{0,0,1,1},{0,1,0,1},{1,0,0,1},{0,0,0,1}}
 triV = {{0,1,2,3},{1,2,3,4},{1,3,4,5},{2,3,4,6},{3,4,5,6},{4,5,6,7}}
 Tv = triangulation(V, triV)
 assert(numRows matrix Tv == 4)             -- vector config: stored as-is
-assert(Tv.cache#"point set" === false)
 
 T3 = triangulation({{0,0},{1,0},{0,1},{1,1}}, {{0,1,2},{1,2,3}})  -- (List, List)
 assert(max T3 == max T1)
@@ -3773,6 +3753,15 @@ assert try (triangulation(A, {}); false) else true
 
 -- Mixed simplex sizes error.
 assert try (triangulation(A, {{0,1,2},{0,1}}); false) else true
+
+-- Indices out of range error.
+assert try (triangulation(A, {{-1,0,1}}); false) else true
+assert try (triangulation(A, {{0,1,4}}); false) else true
+
+-- max is sorted, so equality does not depend on the input order.
+F = transpose matrix {{1,0},{0,1},{-1,-1},{1,1}}
+assert(max triangulation(F, {{3,0},{1,2}}) == {{0,3},{1,2}})
+assert(triangulation(F, {{3,0},{1,2}}) == triangulation(F, {{0,3},{1,2}}))
 ///
 
 -*
@@ -3879,7 +3868,6 @@ needsPackage "Triangulations"
   secondaryCone t0
   
   -- assert isWellDefined t0 -- calls topcom
-  -- assert naiveIsTriangulation t0 -- FAILS
   -- assert isRegularTriangulation t0 -- calls topcom
   -- regularTriangulationWeights t0 
 ///
@@ -3938,7 +3926,7 @@ TEST /// -- all functions, on a non-acyclic vector configuration.
           {1, 2, 3, 4}, {1, 2, 3, 5}, {1, 3, 4, 5}, {2, 3, 4, 5}})
   t2 = triangulation(A, {{1, 2, 3, 4}, {1, 2, 3, 5}, {1, 2, 4, 5}, {1, 3, 4, 5}, {2, 3, 4, 5}})
   assert all apply({t0, t1, t2}, isWellDefined)
-  assert all apply({t0, t1, t2}, t -> not t.cache#"point set") -- all are vector configurations
+  assert all({t0, t1, t2}, t -> numRows matrix t == numRows A) -- all are vector configurations
   assert(isFine t1)
   assert(not isFine t0 and not isFine t2)
   assert all apply({t0,t1,t2},isRegularTriangulation)
@@ -4218,9 +4206,8 @@ TEST /// -- triangulationProblem: the reason a list of simplices is not a triang
 restart
 needsPackage "Triangulations"
 *-
-TEST /// -- bad triangulations of the square, via all three predicates.
-  -- isTriangulation and naiveIsTriangulation are unexported aliases for the
-  -- wall-local test; T3 (a 4-vertex "simplex") used to error, now is false.
+TEST /// -- bad triangulations of the square: topcom and isWellDefined agree.
+  -- T3 (a 4-vertex "simplex") is rejected, not an error.
   debug needsPackage "Triangulations"
   V = transpose matrix {{0,0},{1,0},{0,1},{1,1}}
   T1 = {{0,1,2}}          -- half the square: gap
@@ -4229,8 +4216,6 @@ TEST /// -- bad triangulations of the square, via all three predicates.
   for T in {T1, T2, T3} do (
       assert(not topcomIsTriangulation(V, T));
       assert(not isWellDefined(V, T));
-      assert(not isTriangulation(V, T));
-      assert(not naiveIsTriangulation(V, T));
       )
 ///
 
@@ -4442,7 +4427,6 @@ needsPackage "Triangulations"
 
   t0 = regularFineTriangulation(A, Homogenize => false) -- calls topcom
   assert isWellDefined t0 -- calls topcom
-  assert naiveIsTriangulation t0 -- FAILS
   assert isRegularTriangulation t0 -- calls topcom
   regularTriangulationWeights t0 
 

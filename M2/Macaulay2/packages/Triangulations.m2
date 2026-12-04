@@ -681,6 +681,23 @@ allTriangulations Matrix := List => opts -> A -> (
 --   RegularOnly => true, vector configuration: topcom enumerates all, then we
 --     keep the regular ones (topcom's search is unreliable on non-acyclic input).
 -- ConnectedToRegular => true / false overrides this (search / enumerate all).
+-- mustHaveTriangulation(M, fine): the columns of M span, so they have a
+-- triangulation; if fine is true, true iff they must have a fine one (then also
+-- a fine regular one): no column is zero, and no two columns are positive
+-- multiples of each other (pull each unused vector into a regular triangulation).
+mustHaveTriangulation = (M, fine) -> (
+    if not fine then return true;
+    cols := entries transpose M;
+    if any(cols, c -> all(c, x -> x == 0)) then return false;
+    -- the primitive integer vector on the ray of each column
+    prim := for c in cols list (
+        d := lcm apply(c, x -> denominator(x * 1_QQ));
+        v := apply(c, x -> lift(d * x * 1_QQ, ZZ));
+        g := abs gcd v;  -- abs: gcd {-3} is -3 in Macaulay2
+        apply(v, x -> x // g));
+    #unique prim == #prim
+    )
+
 triangulations = method(Options => {
         Homogenize => true,
         Fine => false,
@@ -698,10 +715,11 @@ triangulations Matrix := List => opts -> A -> (
         ConnectedToRegular => search,
         RegularOnly => topcomTestsRegularity);
     tris := callTopcom();
-    -- A spanning configuration always has a triangulation (a fine one need not
-    -- exist).  Topcom once in a while returned nothing; retry, always warning,
-    -- so that we learn whether this still happens.
-    if not opts.Fine then (
+    -- If topcom returns nothing although a triangulation with these properties
+    -- must exist, topcom failed (this happened once in a while).  Retry, always
+    -- warning, so that we learn whether this still happens.  (Regularity does
+    -- not matter here: if a (fine) triangulation exists, a (fine) regular one does.)
+    if #tris == 0 and mustHaveTriangulation(M, opts.Fine) then (
         maxAttempts := 3;
         attempt := 1;
         while #tris == 0 and attempt < maxAttempts do (
@@ -2196,9 +2214,11 @@ doc ///
       first fans
   Caveat
     The number of triangulations grows very quickly.  An empty list means
-    that no triangulation has the requested properties (for example no fine
-    one, if two columns are positive multiples of each other), or that the
-    columns do not span.
+    that the columns do not span, or that {\tt Fine => true} was given and
+    no fine triangulation exists, which happens exactly when a column is zero
+    or two columns are positive multiples of each other (for a point set: a
+    repeated point).  Otherwise a (fine) regular triangulation always exists;
+    if topcom returns none, a warning is printed and topcom is called again.
   SeeAlso
     allTriangulations
     generateTriangulations
@@ -4395,6 +4415,16 @@ TEST /// -- triangulations: all triangulations with the requested properties.
   P = transpose matrix {{1,0},{2,0},{0,1},{-1,-1}}
   assert(triangulations(P, Homogenize => false, Fine => true) == {})
   assert(#triangulations(P, Homogenize => false) == 2)
+  -- A repeated point: no fine triangulation either.
+  assert(triangulations(transpose matrix {{0,0},{1,0},{0,1},{1,0}}, Fine => true) == {})
+  -- When must a fine triangulation exist (used only if topcom returns nothing)?
+  debug Triangulations
+  assert(not mustHaveTriangulation(P, true))   -- (1,0) and (2,0)
+  assert mustHaveTriangulation(P, false)
+  assert(not mustHaveTriangulation(transpose matrix {{1,0},{0,0},{0,1},{-1,-1}}, true))  -- zero column
+  assert mustHaveTriangulation(F, true)
+  assert mustHaveTriangulation(transpose matrix {{1,0},{-2,0},{0,1},{0,-1}}, true)  -- opposite is fine
+  assert mustHaveTriangulation(transpose matrix {{1/2,0},{0,1},{-1,-1}}, true)      -- over QQ
 ///
 
 -*

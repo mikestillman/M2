@@ -443,102 +443,68 @@ regularFineFanTriangulation Matrix := Triangulation => A -> (
 
 
 
--- isRegularTriangulation tests whether the secondary cone of (A, tri) has
--- nonempty interior, via the engine LP rawConeInteriorPoint.  This avoids
--- the topcom subprocess on every call (important for RegularOnly bistellar
--- search).  For comparison the topcom path remains available as
--- topcomIsRegularTriangulation T.
-isRegularTriangulation = method(Options => {DegreeMatrix => null, Strategy => Topcom})
+-- Regularity with Strategy => Engine.  T is regular iff its secondary cone
+-- {t : Z t >= 0} (Z = secondaryCone T, coordinates t = Q w) contains a t with
+-- Z t > 0 in every row, i.e. (-Z) t < 0: this is what coneInteriorLatticePoint
+-- decides, with an exact certificate either way.  If it cannot certify an
+-- answer (a numerical failure), we warn and use topcom instead.
 
+-- engineRegularity(T, Q): coneInteriorLatticePoint on the secondary cone of T
+-- in the coordinates t = Q w (Q = null: degreeMatrix T).  Returns {true, t},
+-- {false, y} or {null, r}; warns on {null, r}.
+engineRegularity = (T, Q) -> (
+    Z := secondaryCone(T, DegreeMatrix => Q);
+    r := coneInteriorLatticePoint(-Z);
+    if r#0 === null then
+        printerr "warning: regularity: the linear program gave no certified answer; using topcom instead";
+    r)
+
+-- weightsFromSecondaryConePoint(t, Q): heights for the columns of M = matrix T,
+-- given a point t of the secondary cone in the coordinates t = Q w (rows of Q:
+-- a basis of ker M).  Heights are determined only modulo the row space of M
+-- (adding a linear function changes nothing); we return the integer w, with
+-- gcd 1, that is orthogonal to the row space of M and has Q w a positive
+-- multiple of t.  So w induces the same triangulation as t.
+weightsFromSecondaryConePoint = method()
+weightsFromSecondaryConePoint(List, Matrix) := List => (t, Q) -> (
+    if all(t, a -> a == 0) then return toList(numColumns Q : 0);
+    Qq := promote(Q, QQ);
+    -- w = Q^T (Q Q^T)^{-1} t: the solution of Q w = t orthogonal to row space M
+    y := solve(Qq * transpose Qq, transpose matrix {apply(t, a -> a * 1_QQ)});
+    wQ := flatten entries ((transpose Qq) * y);
+    d := lcm apply(wQ, denominator);
+    w := apply(wQ, x -> lift(d * x, ZZ));
+    g := gcd w;
+    apply(w, x -> x // g)
+    )
+
+isRegularTriangulation = method(Options => {DegreeMatrix => null, Strategy => Topcom})
 isRegularTriangulation Triangulation := Boolean => opts -> T -> (
-    if opts.Strategy === Topcom then
-        topcomIsRegularTriangulation T
-    else
-        coneFullDim secondaryCone(T, DegreeMatrix => opts.DegreeMatrix)
+    if opts.Strategy === Topcom then topcomIsRegularTriangulation T
+    else if opts.Strategy === Engine then (
+        r := engineRegularity(T, opts.DegreeMatrix);
+        if r#0 === null then topcomIsRegularTriangulation T else r#0)
+    else error "isRegularTriangulation: expected Strategy => Topcom or Engine"
     )
 isRegularTriangulation(Matrix, List) := Boolean => opts -> (A, tri) ->
     isRegularTriangulation(triangulation(A, tri), opts)
 
--- regularTriangulationWeights returns a real-valued weight vector w such
--- that lifting (A_i, w_i) and taking the lower envelope reproduces tri,
--- computed via the engine LP.  For comparison the topcom path remains
--- available as topcomRegularTriangulationWeights T (returns rationals).
--- Returns null if the triangulation is not regular.
+-- regularTriangulationWeights: heights w (one per column) whose lower hull
+-- gives T, or null if T is not regular.  Topcom returns rationals; Engine
+-- returns integers (see weightsFromSecondaryConePoint).
 regularTriangulationWeights = method(Options => options isRegularTriangulation)
 regularTriangulationWeights Triangulation := List => opts -> T -> (
-    if opts.Strategy === Topcom then
-        topcomRegularTriangulationWeights T
-    else (
-        << "warning: regularTriangulationWeights algorithm other that Topcom is experimental, not debugged!" << endl;
-        M := matrix T;
-        Q := if opts.DegreeMatrix === null then degreeMatrix M else opts.DegreeMatrix;
-        weightsFromConeAndQ(secondaryCone(T, DegreeMatrix => Q), Q, numColumns M)
-        )
+    if opts.Strategy === Topcom then topcomRegularTriangulationWeights T
+    else if opts.Strategy === Engine then (
+        Q := opts.DegreeMatrix ?? degreeMatrix matrix T;
+        r := engineRegularity(T, Q);
+        if r#0 === null then topcomRegularTriangulationWeights T
+        else if r#0 then weightsFromSecondaryConePoint(r#1, Q)
+        else null)
+    else error "regularTriangulationWeights: expected Strategy => Topcom or Engine"
     )
 regularTriangulationWeights(Matrix, List) := List => opts -> (A, tri) ->
     regularTriangulationWeights(triangulation(A, tri), opts)
-
--- Private: cone full-dimensionality test via engine LP.  M is an integer
--- inequality matrix; cone is { x : M x >= 0 }.  Returns true iff there is
--- a strict interior point (equivalently, the secondary cone modulo lineality
--- has full dimension).
-coneFullDim = M -> (
-    if numrows M == 0 then return true;
-    r := map(RR_53, rawConeInteriorPoint raw(-M));
-    (entries r)#0#0 == 1.0
-    )
-
--- Returns a primitive integer interior point x of the cone { x : A x >= 0 },
--- or null if the cone has no interior.  Built atop the engine LP
--- rawConeInteriorPoint: scale + round the real interior point so strict
--- feasibility is preserved (per row, |A_i . eps| <= sum |A_ij| / 2, so a
--- scale > rowBound / (2 tStar) suffices), then divide by gcd to keep
--- entries small.
-interiorLatticePoint = method()
-interiorLatticePoint Matrix := List => A -> (
-    if numrows A == 0 then return toList(numcols A : 0);
-    r := map(RR_53, rawConeInteriorPoint raw(-A));
-    rE := (entries r)#0;
-    -- rE#0 is the engine's full-dimensionality flag (1.0 iff the LP depth tStar
-    -- exceeds the engine tolerance); this is exactly the test coneFullDim does.
-    if rE#0 != 1.0 then return null;         -- cone has empty interior
-    tStar := rE#1;
-    -- tStar is the LP depth: the largest value with A*x >= tStar for some x in
-    -- the unit box.  When the flag is set the engine guarantees tStar > 0, so a
-    -- non-positive tStar is an inconsistent numerical result; the scaling loop
-    -- below needs tStar > 0 to terminate, so fail loudly rather than spin.
-    if tStar <= 0 then
-        error "interiorLatticePoint: the LP reported the cone is full-dimensional, but the interior point it returned is not strictly interior (tStar <= 0)";
-    xFloat := drop(rE, 2);
-    rowBound := max apply(entries A, row -> sum(row, abs));
-    scale := ceiling(rowBound / (2.0 * tStar)) + 1;
-    xInt := apply(xFloat, v -> round(scale * v));
-    while any(flatten entries (A * (transpose matrix {xInt})), v -> v <= 0) do (
-        scale = 2 * scale;
-        xInt = apply(xFloat, v -> round(scale * v));
-        );
-    g := gcd xInt;
-    if g > 1 then apply(xInt, v -> v // g) else xInt
-    )
-
--- Private: lift an integer interior point of M (in Q-coordinates) to an
--- integer weight vector w of length n.  Any w with Q*w = t induces the
--- triangulation; the Moore-Penrose pseudo-inverse Q^T (Q Q^T)^{-1} t
--- gives the canonical rational representative, which we clear to integers
--- and reduce by gcd.
-weightsFromConeAndQ = (M, Q, n) -> (
-    if numrows M == 0 then return toList(n : 0);
-    tInt := interiorLatticePoint M;
-    if tInt === null then return null;
-    Qq := promote(Q, QQ);
-    tcol := transpose matrix {apply(tInt, x -> x * 1_QQ)};
-    y := solve(Qq * (transpose Qq), tcol);
-    wQ := flatten entries ((transpose Qq) * y);
-    denom := lcm apply(wQ, denominator);
-    wInt := apply(wQ, x -> lift(denom * x, ZZ));
-    g := gcd wInt;
-    if g > 1 then apply(wInt, x -> x // g) else wInt
-    )
 
 -- Triangulation-level dispatches on the topcom (Matrix, List) methods,
 -- so users can compare engine-LP and topcom paths.
@@ -1189,6 +1155,7 @@ doc ///
     (isRegularTriangulation, Triangulation)
     (isRegularTriangulation, Matrix, List)
     [isRegularTriangulation, DegreeMatrix]
+    [isRegularTriangulation, Strategy]
   Headline
     determine if a given triangulation is a regular triangulation
   Usage
@@ -1199,7 +1166,11 @@ doc ///
     DegreeMatrix => Matrix
       an integer matrix whose rows are a $\mathbb{Z}$-basis of $\ker A$;
       passed through to @TO secondaryCone@.  Defaults to
-      {\tt degreeMatrix T}
+      {\tt degreeMatrix T}.  Used only with {\tt Strategy => Engine}
+    Strategy => Symbol
+      either {\tt Topcom} (the default: topcom's {\tt checkregularity}, run
+      as a separate process) or {\tt Engine} (a linear program on the
+      @TO secondaryCone@ in Macaulay2, much faster; see below)
   Outputs
     :Boolean
       whether the given triangulation is regular
@@ -1216,10 +1187,14 @@ doc ///
       original point set.  A triangulation which arises this way is called {\it regular}.  See
       the book [deLoera et al] for more details and many beautiful properties of such triangulations.
     Text
-      Tested via the engine LP {\tt rawConeInteriorPoint}: the triangulation
-      is regular iff its @TO secondaryCone@ has nonempty interior.  The
-      topcom-based test, kept for comparison, is available as
-      @TO topcomIsRegularTriangulation@.
+      With {\tt Strategy => Engine}, the triangulation is regular iff its
+      @TO secondaryCone@ $\{t : Z t \ge 0\}$ contains a point $t$ with
+      $Z t > 0$ in every row.  A linear program decides this, and the answer
+      is then checked exactly: an integer such point when the answer is yes,
+      and a nonzero integer vector $y \ge 0$ with $y^T Z = 0$ when it is no.
+      If neither can be made exact (a numerical failure), a warning is
+      printed and topcom is used instead.  With {\tt Strategy => Topcom},
+      this is @TO "Topcom::topcomIsRegularTriangulation"@.
     Text
       The following example is one of the simplest examples of a non-regular
       triangulation.  Notice that {\tt tri} is a triangulation of the
@@ -1884,6 +1859,7 @@ doc ///
     (regularTriangulationWeights, Triangulation)
     (regularTriangulationWeights, Matrix, List)
     [regularTriangulationWeights, DegreeMatrix]
+    [regularTriangulationWeights, Strategy]
   Headline
     height vector inducing a regular triangulation, if one exists
   Usage
@@ -1896,12 +1872,17 @@ doc ///
     DegreeMatrix => Matrix
       an integer matrix whose rows are a $\mathbb{Z}$-basis of $\ker A$;
       passed through to @TO secondaryCone@.  Defaults to
-      {\tt degreeMatrix T}
+      {\tt degreeMatrix T}.  Used only with {\tt Strategy => Engine}
+    Strategy => Symbol
+      either {\tt Topcom} (the default: topcom's {\tt checkregularity}, run
+      as a separate process) or {\tt Engine} (a linear program on the
+      @TO secondaryCone@ in Macaulay2, much faster; see below)
   Outputs
     :List
-      of @TO RR@ values (machine reals), one per column of the
-      configuration: heights whose lower envelope yields {\tt tri}; or
-      @TO null@ if the triangulation is not regular
+      one height per column of the configuration, whose lower envelope
+      yields the triangulation (integers with {\tt Strategy => Engine},
+      rationals with {\tt Strategy => Topcom}); or @TO null@ if the
+      triangulation is not regular
   Description
     Text
       The form {\tt regularTriangulationWeights(A, tri)} is the same as {\tt regularTriangulationWeights triangulation(A, tri)}:
@@ -1913,14 +1894,17 @@ doc ///
       the resulting upper hull recovers exactly the maximal simplices of
       the triangulation.
     Text
-      Computed via the engine LP {\tt rawConeInteriorPoint} on the
-      @TO secondaryCone@: an interior point $t \in \mathbb{R}^{N-d}$ is
-      lifted back to weights $w \in \mathbb{R}^N$ via the Moore-Penrose
-      pseudo-inverse of the charge matrix, $w = Q^\top (Q Q^\top)^{-1} t$.
-      Any $w$ with $Q w = t$ induces the same triangulation; this lift is
-      the canonical representative.  For a rational/integer answer
-      compatible with topcom's output, use
-      @TO topcomRegularTriangulationWeights@.
+      With {\tt Strategy => Engine}: heights are determined only up to
+      adding a linear function of the columns, so the @TO secondaryCone@ is
+      written in the coordinates $t = Q w$, where the rows of
+      $Q$ = @TO degreeMatrix@ are a basis of the kernel.  As in
+      @TO isRegularTriangulation@, an integer point $t$ with $Z t > 0$ is
+      found and checked exactly.  It is lifted to the integer height vector
+      $w$ (with gcd 1) orthogonal to the row space of the configuration
+      matrix, with $Q w$ a positive multiple of $t$.  If the linear program
+      fails numerically, a warning is printed and topcom is used instead.
+      With {\tt Strategy => Topcom}, this is
+      @TO "Topcom::topcomRegularTriangulationWeights"@.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
       T = regularFineTriangulation A
@@ -3633,8 +3617,7 @@ TEST ///
   assert(w =!= null)
   -- (a) weights reproduce the triangulation, and
   assert(sort(regularSubdivision(matrix T, matrix{w})/sort) === sort((max T)/sort))
-  -- (b) weights land strictly inside the secondary cone (contract of
-  --     interiorLatticePoint + weightsFromConeAndQ).
+  -- (b) weights land strictly inside the secondary cone.
   M = secondaryCone T; Q = degreeMatrix T;
   assert all(flatten entries (M * (Q * transpose matrix{w})), x -> x > 0)
   -- (c) the fix adds inequalities beyond the single codim-2 wall.
@@ -3766,18 +3749,17 @@ assert(isRegularTriangulation Tnr == topcomIsRegularTriangulation Tnr)
 assert(not isRegularTriangulation Tnr)
 assert(regularTriangulationWeights Tnr === null)
 
--- interiorLatticePoint directly: cube secondary cone, check {x : M x >= 0}.
+-- Engine weights for a vector configuration land strictly inside the secondary cone.
 V = transpose matrix {{1,1,1,1},{0,1,1,1},{1,0,1,1},{1,1,0,1},{0,0,1,1},{0,1,0,1},{1,0,0,1},{0,0,0,1}}
 Tv = triangulation(V, {{0,1,2,3},{1,2,3,4},{1,3,4,5},{2,3,4,6},{3,4,5,6},{4,5,6,7}})
-M = secondaryCone Tv
--- x = interiorLatticePoint M -- interiorLatticePoint not exported.
--- assert(class first x === ZZ)
--- assert all(flatten entries (M * (transpose matrix {x})), v -> v > 0)
+wv = regularTriangulationWeights(Tv, Strategy => Engine)
+assert all(wv, x -> instance(x, ZZ))
+assert all(flatten entries (secondaryCone Tv * (degreeMatrix Tv * transpose matrix {wv})), x -> x > 0)
 
--- Empty cone (no walls): interiorLatticePoint returns the zero vector.
--- commented out, as interiorLatticePoint not exported:
---M0 = map(ZZ^0, ZZ^3, 0)
---assert(interiorLatticePoint M0 == {0,0,0})
+-- A single simplex has no walls: regular, with zero weights.
+T1 = triangulation(transpose matrix {{0,0},{1,0},{0,1}}, {{0,1,2}})
+assert isRegularTriangulation(T1, Strategy => Engine)
+assert(regularTriangulationWeights(T1, Strategy => Engine) == {0,0,0})
 ///
 
 -*
@@ -3788,7 +3770,7 @@ TEST ///
 -- secondaryFan and the engine/topcom Strategy switch produce identical
 -- flipGraph data on a small example.  Cones are full-dim (we asked for
 -- regular triangulations only) and live in the same Q-coords.
-debug Triangulations -- secondaryFan, interiorLatticePoint are not exported
+debug Triangulations -- secondaryFan, coneInteriorLatticePoint are not exported
 A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
 Feng = secondaryFan(A, Strategy => Engine)
 Ftc  = secondaryFan(A, Strategy => Topcom)
@@ -3799,7 +3781,7 @@ assert(Feng.DegreeMatrix == Ftc.DegreeMatrix)
 nQ = numrows Feng.DegreeMatrix
 assert all(Feng.Cones, M -> numcols M == nQ)
 -- Every cone is full-dim (interior point exists).
-assert all(Feng.Cones, M -> interiorLatticePoint M =!= null)
+assert all(Feng.Cones, M -> (coneInteriorLatticePoint(-M))#0 === true)
 -- Each edge connects two adjacent (different) triangulations.
 assert all(Feng.Edges, e -> e#0 != e#1 and e#0 < # Feng.Triangulations and e#1 < # Feng.Triangulations)
 
@@ -4130,6 +4112,29 @@ TEST /// -- isWellDefined: topcom-free, uniform over all configuration types.
   assert isWellDefined triangulation(M6, {{0,1},{1,2},{0,2}})
   assert isWellDefined triangulation(M6, {{3,4},{4,5},{3,5}})
   assert(not isWellDefined triangulation(M6, {{0,1},{1,2},{0,2},{3,4},{4,5},{3,5}}))
+///
+
+-*
+restart
+needsPackage "Triangulations"
+*-
+TEST /// -- Strategy => Engine (coneInteriorLatticePoint) agrees with topcom.
+  -- inducesT(T, w): w is strictly inside the secondary cone of T.
+  inducesT = (T, w) -> all(flatten entries (secondaryCone T * (degreeMatrix T * transpose matrix {w})), x -> x > 0)
+  -- Complete fan: all 19 triangulations of 7 rays in RR^4 (17 regular).
+  F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
+  fans = allTriangulations(F, Homogenize => false, Fine => false, RegularOnly => false, ConnectedToRegular => false)
+  regE = fans/(T -> isRegularTriangulation(T, Strategy => Engine))
+  assert(regE == fans/(T -> isRegularTriangulation(T, Strategy => Topcom)))
+  assert(17 == number(regE, identity))
+  wts = fans/(T -> regularTriangulationWeights(T, Strategy => Engine))
+  assert all(#fans, i -> if regE#i then inducesT(fans#i, wts#i) else wts#i === null)
+  -- Point set: a non-regular triangulation (the "mother of all examples").
+  A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+  Tnr = triangulation(A, {{0,1,2},{1,3,5},{2,3,4},{0,1,5},{0,2,4},{3,4,5},{1,2,3}})
+  assert(not isRegularTriangulation(Tnr, Strategy => Engine))
+  assert(regularTriangulationWeights(Tnr, Strategy => Engine) === null)
+  assert(regularTriangulationWeights(Tnr, Strategy => Topcom) === null)
 ///
 
 -*

@@ -364,17 +364,6 @@ wellDefinedTriangulation = (M, tri) -> (
 
 isWellDefined Triangulation := Boolean => T -> wellDefinedTriangulation(matrix T, max T)
 
--- isWellDefined(Matrix, List): the same test at the (config matrix,
--- simplices) level.  The simplex size selects point set vs vector config
--- exactly as `triangulation` does: if all simplices have numRows A + 1
--- elements, A is homogenized; otherwise A is used as is, and simplices of
--- the wrong size are reported by triangulationProblem.
-isWellDefined(Matrix, List) := Boolean => (A, tri) -> (
-    d := numRows A;
-    M := if #tri > 0 and all(tri, t -> #t == d+1) then augment A else A;
-    wellDefinedTriangulation(M, tri)
-    )
-
 
 
 
@@ -4104,44 +4093,44 @@ TEST /// -- isWellDefined: topcom-free, uniform over all configuration types.
   P2 = transpose matrix {{1,0},{0,1},{-1,-1}}
   assert(not isPointed posHull P2)
   assert isWellDefined triangulation(P2, {{0,1},{1,2},{0,2}})
-  assert(not isWellDefined(P2, {{0,1},{1,2}}))              -- drop a cone: gap
-  assert(not isWellDefined(P2, {{0,1},{1,2},{0,2},{0,1}}))  -- repeated cone
+  assert(not isWellDefined triangulation(P2, {{0,1},{1,2}}))              -- drop a cone: gap
+  assert(not isWellDefined triangulation(P2, {{0,1},{1,2},{0,2},{0,1}}))  -- repeated cone
 
   -- Complete fan in R^3: faces of the octahedron (rays +-e_i).
   Oct = transpose matrix {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}
   octTri = {{0,2,4},{0,2,5},{0,3,4},{0,3,5},{1,2,4},{1,2,5},{1,3,4},{1,3,5}}
   assert(not isPointed posHull Oct)
   assert isWellDefined triangulation(Oct, octTri)
-  assert(not isWellDefined(Oct, drop(octTri, 1)))          -- missing a cone: gap
+  assert(not isWellDefined triangulation(Oct, drop(octTri, 1)))          -- missing a cone: gap
 
   -- Acyclic (pointed) vector configuration: cone over a square cross-section.
   Pt = transpose matrix {{1,0,0},{1,1,0},{1,0,1},{1,1,1}}
   assert isPointed posHull Pt
   assert isWellDefined triangulation(Pt, {{0,1,2},{1,2,3}})
-  assert(not isWellDefined(Pt, {{0,1,2}}))                 -- gap
+  assert(not isWellDefined triangulation(Pt, {{0,1,2}}))                 -- gap
 
   -- Point configuration (homogenized): the unit square.
   V = transpose matrix {{0,0},{1,0},{0,1},{1,1}}
   assert isWellDefined triangulation(V, {{0,1,2},{1,2,3}})
-  assert(not isWellDefined(V, {{0,1,2}}))                  -- half the square: gap
-  assert(not isWellDefined(V, {{0,1,2},{0,1,3}}))          -- overlap
-  assert(not isWellDefined(V, {{0,1,2,3}}))                -- wrong simplex size
+  assert(not isWellDefined triangulation(V, {{0,1,2}}))                  -- half the square: gap
+  assert(not isWellDefined triangulation(V, {{0,1,2},{0,1,3}}))          -- overlap
+  assert try (triangulation(V, {{0,1,2,3}}); false) else true  -- wrong simplex size: error
 
   -- The vertex order within a simplex is irrelevant.
-  assert isWellDefined(V, {{0,1,2},{2,1,3}})
-  assert isWellDefined(P2, {{1,0},{2,1},{0,2}})
+  assert isWellDefined triangulation(V, {{0,1,2},{2,1,3}})
+  assert isWellDefined triangulation(P2, {{1,0},{2,1},{0,2}})
 
   -- (A) is needed for point sets too: two triangulations of the square with
   -- edge midpoints that share no walls; their union covers the square twice.
   Sq = transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,0},{0,1},{2,1},{1,2}}
   T1 = {{0,4,5},{1,4,6},{3,6,7},{2,5,7},{4,6,7},{4,5,7}}
   T2 = {{0,1,3},{0,2,3}}
-  assert(isWellDefined(Sq, T1) and isWellDefined(Sq, T2))
-  assert(not isWellDefined(Sq, T1 | T2))
+  assert(isWellDefined triangulation(Sq, T1) and isWellDefined triangulation(Sq, T2))
+  assert(not isWellDefined triangulation(Sq, T1 | T2))
 
   -- Cross-check topcom where topcom is reliable (point set).
-  assert(isWellDefined(V, {{0,1,2},{1,2,3}}) == topcomIsTriangulation(V, {{0,1,2},{1,2,3}}))
-  assert(isWellDefined(V, {{0,1,2}}) == topcomIsTriangulation(V, {{0,1,2}}))
+  assert(isWellDefined triangulation(V, {{0,1,2},{1,2,3}}) == topcomIsTriangulation(V, {{0,1,2},{1,2,3}}))
+  assert(isWellDefined triangulation(V, {{0,1,2}}) == topcomIsTriangulation(V, {{0,1,2}}))
 
   -- Balanced multi-cover: two complete fans of R^2 on six distinct rays
   -- (three each) share no ray, hence no wall, so every wall is locally
@@ -4151,7 +4140,7 @@ TEST /// -- isWellDefined: topcom-free, uniform over all configuration types.
   assert(not isPointed posHull M6)
   assert isWellDefined triangulation(M6, {{0,1},{1,2},{0,2}})
   assert isWellDefined triangulation(M6, {{3,4},{4,5},{3,5}})
-  assert(not isWellDefined(M6, {{0,1},{1,2},{0,2},{3,4},{4,5},{3,5}}))
+  assert(not isWellDefined triangulation(M6, {{0,1},{1,2},{0,2},{3,4},{4,5},{3,5}}))
 ///
 
 -*
@@ -4198,7 +4187,7 @@ TEST /// -- triangulationProblem: the reason a list of simplices is not a triang
 
   -- isWellDefined prints the reason when debugLevel > 0, and still returns false
   debugLevel = 1
-  assert(not isWellDefined(V, {{0,1,2}}))
+  assert(not isWellDefined triangulation(V, {{0,1,2}}))
   debugLevel = 0
 ///
 
@@ -4207,16 +4196,15 @@ restart
 needsPackage "Triangulations"
 *-
 TEST /// -- bad triangulations of the square: topcom and isWellDefined agree.
-  -- T3 (a 4-vertex "simplex") is rejected, not an error.
+  -- T3 (a 4-vertex "simplex") is rejected by topcom; triangulation gives an error.
   debug needsPackage "Triangulations"
   V = transpose matrix {{0,0},{1,0},{0,1},{1,1}}
   T1 = {{0,1,2}}          -- half the square: gap
   T2 = {{0,1,2},{0,1,3}}  -- overlap
   T3 = {{0,1,2,3}}        -- wrong simplex size
-  for T in {T1, T2, T3} do (
-      assert(not topcomIsTriangulation(V, T));
-      assert(not isWellDefined(V, T));
-      )
+  for T in {T1, T2, T3} do assert(not topcomIsTriangulation(V, T))
+  for T in {T1, T2} do assert(not isWellDefined triangulation(V, T))
+  assert try (triangulation(V, T3); false) else true
 ///
 
 -*

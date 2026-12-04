@@ -264,15 +264,15 @@ triangulation(Matrix, List) := Triangulation => opts -> (A, tri) -> (
     if homog === null then homog = inferred
     else if homog =!= inferred then
         error("Homogenize => ", toString homog, " contradicts max simplex size ", sz, " for a ", d, "-row matrix");
-    A1 := if homog then augment A else A;
-    vecs := transpose entries A1;
+    M := if homog then augment A else A;
+    vecs := transpose entries M;
     sorted := tri/sort//sort; -- sort each simplex, then the list of simplices
     T := new Triangulation from {
         cache => new CacheTable,
         symbol vectors => vecs,
         symbol max => sorted
         };
-    T.cache.matrix = A1;
+    T.cache.matrix = M;
     T
    )
 triangulation(List, List) := Triangulation => opts -> (vecs, tri) -> (
@@ -456,12 +456,8 @@ isRegularTriangulation Triangulation := Boolean => opts -> T -> (
     else
         coneFullDim secondaryCone(T, DegreeMatrix => opts.DegreeMatrix)
     )
-isRegularTriangulation(Matrix, List) := Boolean => opts -> (A, tri) -> (
-    if opts.Strategy === Topcom then
-        topcomIsRegularTriangulation(A, tri)
-    else
-        coneFullDim secondaryCone(A, tri, DegreeMatrix => opts.DegreeMatrix)
-    )
+isRegularTriangulation(Matrix, List) := Boolean => opts -> (A, tri) ->
+    isRegularTriangulation(triangulation(A, tri), opts)
 
 -- regularTriangulationWeights returns a real-valued weight vector w such
 -- that lifting (A_i, w_i) and taking the lower envelope reproduces tri,
@@ -474,22 +470,13 @@ regularTriangulationWeights Triangulation := List => opts -> T -> (
         topcomRegularTriangulationWeights T
     else (
         << "warning: regularTriangulationWeights algorithm other that Topcom is experimental, not debugged!" << endl;
-        A1 := matrix T;
-        Q := if opts.DegreeMatrix === null then degreeMatrix A1 else opts.DegreeMatrix;
-        weightsFromConeAndQ(secondaryCone(T, DegreeMatrix => Q), Q, numColumns A1)
+        M := matrix T;
+        Q := if opts.DegreeMatrix === null then degreeMatrix M else opts.DegreeMatrix;
+        weightsFromConeAndQ(secondaryCone(T, DegreeMatrix => Q), Q, numColumns M)
         )
     )
-regularTriangulationWeights(Matrix, List) := List => opts -> (A, tri) -> (
-    if opts.Strategy === Topcom then
-        topcomRegularTriangulationWeights(A, tri)
-    else (
-        << "warning: regularTriangulationWeights algorithm other that Topcom is experimental, not debugged!" << endl;
-        d := #(tri#0);
-        A1 := if numrows A == d-1 then A || matrix{ toList(numcols A : 1) } else A;
-        Q := if opts.DegreeMatrix === null then degreeMatrix A1 else opts.DegreeMatrix;
-        weightsFromConeAndQ(secondaryCone(A1, tri, DegreeMatrix => Q), Q, numColumns A1)
-        )
-    )
+regularTriangulationWeights(Matrix, List) := List => opts -> (A, tri) ->
+    regularTriangulationWeights(triangulation(A, tri), opts)
 
 -- Private: cone full-dimensionality test via engine LP.  M is an integer
 -- inequality matrix; cone is { x : M x >= 0 }.  Returns true iff there is
@@ -674,23 +661,19 @@ someTriangulation Matrix := Triangulation => A -> (
     triangulation(A, boundary, Homogenize => false)
     )
 
--- TODO/BUG: this ASSUMES (A, tri) is a triangulation.
--- TODO: add in Homogenize as an option?
+-- isFine, isStar only look at the indices; they do not check that T is a
+-- triangulation (see isWellDefined).
 isFine = method()
-isFine(Matrix, List) := Boolean => (A, tri) -> (
-    numcols A == tri//flatten//unique//length
-    )
+isFine Triangulation := Boolean => T -> numColumns matrix T == #unique flatten max T
+isFine(Matrix, List) := Boolean => (A, tri) -> isFine triangulation(A, tri)
 
--- TODO/BUG: this ASSUMES (A, tri) is a triangulation.
+-- star with respect to the last column (see the doc; contract to be revisited)
 isStar = method()
-isStar(Matrix, List) := Boolean => (A, tri) -> (
-    -- assumption?  last column of A is the zero element?  (or the one the star is taken with respect to).
-    origin := numcols A - 1;
-    all(tri, t -> member(origin, t))
+isStar Triangulation := Boolean => T -> (
+    origin := numColumns matrix T - 1;
+    all(max T, t -> member(origin, t))
     )
-
-isStar Triangulation := Boolean => T -> isStar(matrix T, max T)
-isFine Triangulation := Boolean => T -> isFine(matrix T, max T)
+isStar(Matrix, List) := Boolean => (A, tri) -> isStar triangulation(A, tri)
 
 allTriangulations = method(Options => options topcomAllTriangulations)
 allTriangulations Matrix := List => opts -> A -> (
@@ -740,15 +723,9 @@ flipCandidates = method()
 -- on walls of the triangulation, and are the candidate inputs to bistellarFlip.
 -- Some candidates do not correspond to a legal flip in `tri` (the wrong half
 -- of the circuit is the one present); for those, bistellarFlip returns null.
-flipCandidates(Matrix, List) := (Amat, tri) -> (
-    -- Amat: d x n with the last row all 1's (homogenized point configuration),
-    --   or d-1 x n which is auto-homogenized here for direct (Matrix, List)
-    --   callers.  The Triangulation method already stores a d-row matrix, so
-    --   the branch is a no-op on that path.
-    d := #(tri#0);
-    assert all(tri, t -> #t == d);
-    if numrows Amat == d-1 then
-      Amat = Amat || matrix{ toList(numcols Amat : 1) };
+flipCandidates Triangulation := T -> (
+    M := matrix T;
+    tri := max T;
     -- (d+1)-walls considered are of two kinds:
     --   (a) codim-2 walls of `tri` (unions of adjacent maximal simplices).
     --   (b) sigma ∪ {v} for each maximal simplex sigma in `tri` and each
@@ -757,7 +734,7 @@ flipCandidates(Matrix, List) := (Amat, tri) -> (
     --       non-acyclic configurations such flips can be the only non-fine
     --       neighbors of `tri`, missed by the codim-2-wall enumeration.
     used := set flatten tri;
-    n := numcols Amat;
+    n := numcols M;
     insertWalls := flatten for sigma in tri list
         for v from 0 to n-1 list (
             if used#?v then continue;
@@ -765,12 +742,11 @@ flipCandidates(Matrix, List) := (Amat, tri) -> (
             );
     walls := unique join(codim2s tri, insertWalls);
     unique for c in walls list (
-        z := flatten entries syz Amat_c;
+        z := flatten entries syz M_c;
         rsort {c_(positions(z, zi -> zi > 0)), c_(positions(z, zi -> zi < 0))}
         )
     )
-
-flipCandidates Triangulation := T -> flipCandidates(matrix T, max T)
+flipCandidates(Matrix, List) := (A, tri) -> flipCandidates triangulation(A, tri)
 
 -- For each distinct codim-2 circuit of `tri`, return a triple {inTri, notInTri, z}:
 --   inTri    : circuit-support indices i with z_i > 0.
@@ -794,14 +770,8 @@ flipCandidates Triangulation := T -> flipCandidates(matrix T, max T)
 -- multiple (d+1)-walls when the circuit support is strictly smaller than
 -- d+1 (i.e., z has zeros).  Such walls produce identical inequalities of
 -- length n; we deduplicate so each distinct circuit appears once.
-wallCircuits = method()
-wallCircuits(Matrix, List) := (Amat, tri) -> (
-    d := #(tri#0);
-    n := numcols Amat;
-    if not all(tri, t -> #t == d) then
-        error "expected a list of list of indices of the same size";
-    if numrows Amat == d-1 then
-        Amat = Amat || matrix{ toList(numcols Amat : 1) };
+computeWallCircuits = (M, tri) -> (
+    n := numcols M;
     triset := set (tri/sort);
     -- True iff some c\{v} for v in S is in `tri`.
     sideInTri := (S, c) -> any(S, v -> member(sort toList(set c - set {v}), triset));
@@ -810,13 +780,13 @@ wallCircuits(Matrix, List) := (Amat, tri) -> (
     -- That is one extra facet inequality per unused column (the circuit of
     -- sigma cup {v}); the codim-2 walls alone only constrain used simplices.
     -- A fine triangulation has no unused columns, so this list is then empty.
-    AmatQ := promote(Amat, QQ);
+    MQ := promote(M, QQ);
     used := set flatten tri;
-    insertWalls := for v from 0 to numcols Amat - 1 list (
+    insertWalls := for v from 0 to n - 1 list (
         if used#?v then continue;
         sigma := null;
         for t in tri do (
-            lam := flatten entries solve(AmatQ_t, AmatQ_{v});
+            lam := flatten entries solve(MQ_t, MQ_{v});
             if all(lam, x -> x >= 0) then (sigma = t; break);
             );
         if sigma === null then
@@ -826,7 +796,7 @@ wallCircuits(Matrix, List) := (Amat, tri) -> (
         );
     seen := new MutableHashTable;
     for c in join(codim2s tri, insertWalls) list (
-        Z := syz Amat_c;
+        Z := syz M_c;
         assert(numcols Z == 1);
         z := flatten entries Z;
         -- Restrict z to its support; that is the actual circuit.
@@ -843,22 +813,13 @@ wallCircuits(Matrix, List) := (Amat, tri) -> (
         -- now we take zSigned, and put it into a list of length n
         indicesInCircuit := sort flatten {inTri, notInTri};
         cz := hashTable apply(#indicesInCircuit, k -> indicesInCircuit#k => zSigned#k);
-        -- the following can be removed once this is working again.
-        -- w := {inTri, notInTri, zSigned};
-        -- c1 := sort flatten {w#0, w#1};
-        -- z = w#2; -- actually, this might be the same z as above?
-        -- cz := hashTable apply(#c1, k -> c1#k => z#k);
         {inTri, notInTri, for i from 0 to n-1 list (if cz#?i then cz#i else 0)}
         )
     )
 
-wallCircuits Triangulation := T -> (
-    T.cache.wallCircuits ??= wallCircuits(matrix T, max T)
-    )
--- remove this older, less idiomatic code:
-    -- if T.cache#?(symbol wallCircuits) then T.cache#(symbol wallCircuits)
-    -- else T.cache#(symbol wallCircuits) = wallCircuits(matrix T, max T)
-    -- )
+wallCircuits = method()
+wallCircuits Triangulation := T -> T.cache.wallCircuits ??= computeWallCircuits(matrix T, max T)
+wallCircuits(Matrix, List) := (A, tri) -> wallCircuits triangulation(A, tri)
 
 -- Charge matrix Q of a configuration A: an integer matrix whose rows form
 -- a basis of ker A over ZZ.  Rows generate the lattice of linear relations
@@ -881,23 +842,16 @@ degreeMatrix Triangulation := Matrix => T -> degreeMatrix matrix T
 -- (A, tri) is regular iff this cone has nonempty interior, which can be
 -- tested with rawConeInteriorPoint(raw -M).
 secondaryCone = method(Options => {DegreeMatrix => null})
-secondaryCone(Matrix, List) := Matrix => opts -> (A, tri) -> (
-    -- Match wallCircuits' auto-homogenize convention so degreeMatrix and
-    -- wallCircuits see the same matrix.
-    d := #(tri#0);
-    A1 := if numrows A == d-1 then A || matrix{ toList(numcols A : 1) } else A;
-    Q := if opts.DegreeMatrix === null then degreeMatrix A1 else opts.DegreeMatrix;
-    nQ := numrows Q;
-    n := numcols A1;
-    wcs := wallCircuits(A1, tri);
-    if #wcs == 0 then return map(ZZ^0, ZZ^nQ, 0);
-    M := wcs/last//matrix;
-    -- Build the length-N inequalities row-by-row, then project to the
-    -- charge lattice via z = z' * Q  <=>  z^T = Q^T * (z')^T.
-    transpose ((transpose M) // (transpose Q))
+secondaryCone Triangulation := Matrix => opts -> T -> (
+    M := matrix T;
+    Q := if opts.DegreeMatrix === null then degreeMatrix M else opts.DegreeMatrix;
+    wcs := wallCircuits T;
+    if #wcs == 0 then return map(ZZ^0, ZZ^(numrows Q), 0);
+    Z := matrix(wcs/last);   -- one row per wall circuit, of length n
+    -- express each row z as z' * Q:  z^T = Q^T * (z')^T
+    transpose ((transpose Z) // (transpose Q))
     )
-
-secondaryCone Triangulation := Matrix => opts -> T -> secondaryCone(matrix T, max T, opts)
+secondaryCone(Matrix, List) := Matrix => opts -> (A, tri) -> secondaryCone(triangulation(A, tri), opts)
 
 -- previously in triangulations-code.m2,
 link = method()
@@ -975,7 +929,7 @@ generateTriangulations = method(Options => {
         Limit=>infinity,
         RegularOnly=>false,
         Fine => true,
-        Homogenize => true,
+        Homogenize => null,  -- Matrix form: null means true; (A, tri): see triangulation
         Strategy => Topcom})
 generateTriangulations Triangulation := opts -> T0 -> (
     -- BFS over the bistellar-flip graph starting at T0.
@@ -1010,21 +964,21 @@ generateTriangulations Triangulation := opts -> T0 -> (
         );
     toList queue
     )
-generateTriangulations Matrix := opts -> Amat -> (
-    T := regularFineTriangulation(Amat, Homogenize => opts.Homogenize);
+generateTriangulations Matrix := opts -> A -> (
+    T := regularFineTriangulation(A, Homogenize => opts.Homogenize ?? true);
     generateTriangulations(T, opts)
     )
-generateTriangulations(Matrix, List) := opts -> (Amat, triang) -> (
-    T := triangulation(Amat, triang, Homogenize => opts.Homogenize); -- really want to Homogenize here?
-    tris := generateTriangulations(T, opts);
-    tris/max -- strip the triangulation class from these.  This matches (up to permutation) output of allTriangulations
+generateTriangulations(Matrix, List) := opts -> (A, tri) -> (
+    T := triangulation(A, tri, Homogenize => opts.Homogenize);
+    -- plain lists, as allTriangulations gave in earlier versions
+    (generateTriangulations(T, opts))/max
     )
 
 flipGraph = method(Options => {
         Limit=>infinity,
         RegularOnly=>false,
         Fine => true,
-        Homogenize => true,
+        Homogenize => null,  -- Matrix form: null means true; (A, tri): see triangulation
         Strategy => Topcom}
     )
 flipGraph Triangulation := HashTable => opts -> T0 -> (
@@ -1075,13 +1029,11 @@ flipGraph Triangulation := HashTable => opts -> T0 -> (
         }
     )
 
-flipGraph Matrix := HashTable => opts -> Amat -> (
-    flipGraph(regularFineTriangulation(Amat, Homogenize => opts.Homogenize), opts)
+flipGraph Matrix := HashTable => opts -> A -> (
+    flipGraph(regularFineTriangulation(A, Homogenize => opts.Homogenize ?? true), opts)
     )
-flipGraph(Matrix, List) := HashTable => opts -> (Amat, triang) -> (
-    flipGraph(triangulation(Amat, triang, Homogenize => opts.Homogenize),
-        Limit => opts.Limit, RegularOnly => opts.RegularOnly, Fine => opts.Fine,
-        Strategy => opts.Strategy)
+flipGraph(Matrix, List) := HashTable => opts -> (A, tri) -> (
+    flipGraph(triangulation(A, tri, Homogenize => opts.Homogenize), opts)
     )
 
 -- Secondary fan: the flipGraph of the regular triangulations of A (only
@@ -1121,23 +1073,15 @@ secondaryFan Matrix := HashTable => opts -> A -> (
     )
 
 volumeVector = method()
-volumeVector (Matrix, List) := (Amat, tri) -> (
-    if #tri == 0 then error "expected at least one simplex";
-    nelems := #tri#0;
-    d := nelems-1;
-    if not all(tri, f -> #f == nelems)
-    then error "expected a triangulation";
-    if numrows Amat =!= nelems then Amat = Amat || matrix{{(numcols Amat):1}};
-    if numrows Amat =!= nelems then error "triangulation not compatible with matrix";
-    H := hashTable for t in tri list t => (abs det Amat_t)/d!;
-    if debugLevel > 0 then
-        << "Volume = " << (sum values H)/d! << endl;
-    for i from 0 to numColumns Amat - 1 list (
-        T := select(tri, t -> member(i,t));
-        sum for t in T list H#t
-        )
+volumeVector Triangulation := T -> (
+    M := matrix T;
+    tri := max T;
+    d := numRows M - 1;
+    vol := hashTable for t in tri list t => (abs det M_t)/d!;
+    if debugLevel > 0 then << "Volume = " << sum values vol << endl;
+    for i from 0 to numColumns M - 1 list sum(select(tri, t -> member(i, t)), t -> vol#t)
     )
-volumeVector Triangulation := T -> volumeVector(matrix T, max T)
+volumeVector(Matrix, List) := (A, tri) -> volumeVector triangulation(A, tri)
 
 gkzVector = volumeVector
 
@@ -1260,6 +1204,10 @@ doc ///
     :Boolean
       whether the given triangulation is regular
   Description
+    Text
+      The form {\tt isRegularTriangulation(A, tri)} is the same as {\tt isRegularTriangulation triangulation(A, tri)}:
+      the size of the simplices in {\tt tri} decides whether $A$ is a point
+      set or a vector configuration (see @TO triangulation@).
     Text
       A triangulation is called regular if it can be constructed in the following way: place the
       point set in one higher dimension at various heights in the new variable.  Compute the
@@ -1858,6 +1806,10 @@ doc ///
       triangulation
   Description
     Text
+      The form {\tt isFine(A, tri)} is the same as {\tt isFine triangulation(A, tri)}:
+      the size of the simplices in {\tt tri} decides whether $A$ is a point
+      set or a vector configuration (see @TO triangulation@).
+    Text
       A triangulation is {\it fine} if every point of the configuration is
       a vertex of some simplex.  Non-fine triangulations triangulate the
       convex hull but leave one or more points (typically interior or on
@@ -1896,6 +1848,10 @@ doc ///
       whether every maximal simplex contains the last column index of
       the configuration
   Description
+    Text
+      The form {\tt isStar(A, tri)} is the same as {\tt isStar triangulation(A, tri)}:
+      the size of the simplices in {\tt tri} decides whether $A$ is a point
+      set or a vector configuration (see @TO triangulation@).
     Text
       A triangulation is a {\it star} (with respect to a distinguished
       point $p$) if every maximal simplex contains $p$ as a vertex.  This
@@ -1947,6 +1903,10 @@ doc ///
       configuration: heights whose lower envelope yields {\tt tri}; or
       @TO null@ if the triangulation is not regular
   Description
+    Text
+      The form {\tt regularTriangulationWeights(A, tri)} is the same as {\tt regularTriangulationWeights triangulation(A, tri)}:
+      the size of the simplices in {\tt tri} decides whether $A$ is a point
+      set or a vector configuration (see @TO triangulation@).
     Text
       A triangulation is regular iff there is a height vector such that
       lifting each point to that height and taking the lower facets of
@@ -2101,9 +2061,12 @@ doc ///
     RegularOnly => Boolean
       Only generate regular triangulations
     Homogenize => Boolean
-      set to false in the case the columns form a vector configuration.
-      The default case is that the columns of $A$ are considered a point
-      configuration (not used in the variant {\tt generateTriangulations T})
+      For {\tt generateTriangulations A}: whether the columns of $A$ are
+      points ({\tt true}) or vectors ({\tt false}); the default {\tt null}
+      means {\tt true}.  For {\tt generateTriangulations(A, tri)}: the size
+      of the simplices in {\tt tri} decides, and an explicit value must agree
+      with it, as in @TO triangulation@.  Not used by
+      {\tt generateTriangulations T}.
   Outputs
     Ts:List
         of lists of integers, each such list represents a triangulation
@@ -2226,6 +2189,10 @@ doc ///
       of columns relevant to flipping $T$
   Description
     Text
+      The form {\tt flipCandidates(A, tri)} is the same as {\tt flipCandidates triangulation(A, tri)}:
+      the size of the simplices in {\tt tri} decides whether $A$ is a point
+      set or a vector configuration (see @TO triangulation@).
+    Text
       Two kinds of $(d{+}1)$-sets are considered:
     Text
       $\bullet$ codim-2 walls of $T$ -- $(d{+}1)$-sets formed as the union
@@ -2280,6 +2247,10 @@ doc ///
       of triples $\{inTri, notInTri, z\}$, one per distinct circuit
       supported on a codim-2 wall of the triangulation
   Description
+    Text
+      The form {\tt wallCircuits(A, tri)} is the same as {\tt wallCircuits triangulation(A, tri)}:
+      the size of the simplices in {\tt tri} decides whether $A$ is a point
+      set or a vector configuration (see @TO triangulation@).
     Text
       A codim-2 wall of $T$ is given by two adjacent maximal simplices whose intersection
       has dimension one less.  Taking the union of the index sets, this is
@@ -2392,6 +2363,10 @@ doc ///
       of rows of the charge matrix; the secondary cone is
       $\{t \in \mathbb{Q}^{N-d} : M t \ge 0\}$
   Description
+    Text
+      The form {\tt secondaryCone(A, tri)} is the same as {\tt secondaryCone triangulation(A, tri)}:
+      the size of the simplices in {\tt tri} decides whether $A$ is a point
+      set or a vector configuration (see @TO triangulation@).
     Text
       Working modulo the lineality space.  In ambient $\mathbb{R}^N$, every
       weight vector $w$ inducing the triangulation $T$ yields the same
@@ -2549,8 +2524,11 @@ doc ///
     Fine => Boolean
       if true (default), restrict to support-preserving flips
     Homogenize => Boolean
-      used only by the {\tt Matrix} and {\tt (Matrix, List)} forms; see
-      @TO triangulation@
+      For {\tt flipGraph A}: whether the columns of $A$ are points
+      ({\tt true}) or vectors ({\tt false}); the default {\tt null} means
+      {\tt true}.  For {\tt flipGraph(A, tri)}: the size of the simplices in
+      {\tt tri} decides, and an explicit value must agree with it, as in
+      @TO triangulation@.  Not used by {\tt flipGraph T}.
   Outputs
     G:HashTable
       with keys @TT "Triangulations"@ and @TT "Edges"@: @TT "G.Triangulations"@
@@ -2559,6 +2537,10 @@ doc ///
       @TT "G.Triangulations"@ and $c$ is the affine circuit of the flip
       between them
   Description
+    Text
+      The form {\tt flipGraph(A, tri)} is the same as {\tt flipGraph triangulation(A, tri)}:
+      the size of the simplices in {\tt tri} decides whether $A$ is a point
+      set or a vector configuration (see @TO triangulation@).
     Text
       Performs a breadth-first search over the bistellar-flip graph starting
       at $T$ (or at a regular fine triangulation of $A$ if no triangulation
@@ -2703,6 +2685,10 @@ doc ///
       whose $i$-th entry is the sum of $|\det A_t| / d!$ over all
       maximal simplices $t$ of {\tt tri} containing column $i$
   Description
+    Text
+      The form {\tt volumeVector(A, tri)} is the same as {\tt volumeVector triangulation(A, tri)}:
+      the size of the simplices in {\tt tri} decides whether $A$ is a point
+      set or a vector configuration (see @TO triangulation@).
     Text
       For each maximal simplex $t$, the function computes
       $|\det A_t| / d!$.  The output's $i$-th entry is the sum of these
@@ -3026,10 +3012,13 @@ TEST ///
   assert isRegularTriangulation(A,tri)
   regularTriangulationWeights(A,tri) == {0,1} -- TODO: check that this is the correct answer
   
-  A = transpose matrix {{0}}
+  -- one point in RR^0 (a 0 x 1 matrix); simplex size 1 = numRows A + 1, so a point set.
+  -- (The 1 x 1 matrix {{0}} with tri {{0}} would be the zero vector, not a triangulation.)
+  A = map(ZZ^0, ZZ^1, 0)
   tri = {{0}}
+  assert isWellDefined triangulation(A, tri)
   assert isRegularTriangulation(A,tri)
-  regularTriangulationWeights(A,tri) == {1}
+  assert isRegularTriangulation(A, tri, Strategy => Engine)
 ///
 
 -*
@@ -4141,6 +4130,49 @@ TEST /// -- isWellDefined: topcom-free, uniform over all configuration types.
   assert isWellDefined triangulation(M6, {{0,1},{1,2},{0,2}})
   assert isWellDefined triangulation(M6, {{3,4},{4,5},{3,5}})
   assert(not isWellDefined triangulation(M6, {{0,1},{1,2},{0,2},{3,4},{4,5},{3,5}}))
+///
+
+-*
+restart
+needsPackage "Triangulations"
+*-
+TEST /// -- (A, tri) forms are the same as the Triangulation forms of triangulation(A, tri).
+  -- Point set: the unit square.
+  V = transpose matrix {{0,0},{1,0},{0,1},{1,1}}
+  triV = {{0,1,2},{1,2,3}}
+  TV = triangulation(V, triV)
+  -- Complete fan: 7 rays in RR^4 (12 fine fans, 10 of them regular).
+  F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
+  fans = allTriangulations(F, Homogenize => false, Fine => true, RegularOnly => false, ConnectedToRegular => false)
+  assert(#fans == 12)
+  -- sameAnswers(A, tri): each (A, tri) form agrees with the form on triangulation(A, tri).
+  sameAnswers = (A, tri) -> (
+      T := triangulation(A, tri);
+      isFine(A, tri) == isFine T
+      and isStar(A, tri) == isStar T
+      and flipCandidates(A, tri) == flipCandidates T
+      and wallCircuits(A, tri) == wallCircuits T
+      and secondaryCone(A, tri) == secondaryCone T
+      and volumeVector(A, tri) == volumeVector T
+      and isRegularTriangulation(A, tri) == isRegularTriangulation T
+      and isRegularTriangulation(A, tri, Strategy => Engine) == isRegularTriangulation(T, Strategy => Engine)
+      )
+  assert sameAnswers(V, triV)
+  assert all(fans/max, tri -> sameAnswers(F, tri))
+  -- With topcom, the (A, tri) form used to homogenize fans, giving wrong answers.
+  assert(10 == #select(fans/max, tri -> isRegularTriangulation(F, tri)))
+  assert(10 == #select(fans/max, tri -> isRegularTriangulation(F, tri, Strategy => Engine)))
+  -- flipGraph and generateTriangulations on (A, tri) need no Homogenize option for fans.
+  tri0 = max first fans
+  G = flipGraph(F, tri0)
+  assert(#G.Triangulations == 12)
+  assert(#generateTriangulations(F, tri0) == 12)
+  GV = flipGraph(V, triV, Fine => false)
+  assert(#GV.Triangulations == 2)
+  -- An explicit Homogenize must agree with the simplex size.
+  assert try (flipGraph(F, tri0, Homogenize => true); false) else true
+  -- Malformed input is an error, e.g. an index out of range.
+  assert try (isFine(V, {{0,1,2},{0,1,7}}); false) else true
 ///
 
 -*

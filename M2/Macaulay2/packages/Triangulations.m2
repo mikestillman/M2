@@ -43,6 +43,7 @@ export {
     "triangulation",
     "vectors",
     "isStar",
+    "refinesFaceFan",
     "isFine",
     "degreeMatrix",
 
@@ -426,11 +427,7 @@ regularFineFanTriangulation Matrix := Triangulation => A -> (
     polyTri := topcomRegularFineTriangulation A;  -- Homogenize=>true default
     if polyTri === null then
         error "topcom failed to triangulate conv(A)";
-    aA := augment A;
-    H := transpose(-(first fourierMotzkin aA));
-    myfacets := for e in entries H list (
-        positions(flatten entries(matrix {e} * aA), x -> x == 0)
-        );
+    myfacets := first facetIndices A;
     tri := sort unique flatten for f in polyTri list for g in myfacets list (
         a := toList(set g * set f);
         if #a < numRows A then continue else sort a
@@ -640,6 +637,30 @@ isStar Triangulation := Boolean => T -> (
     all(max T, t -> member(origin, t))
     )
 isStar(Matrix, List) := Boolean => (A, tri) -> isStar triangulation(A, tri)
+
+-- facetIndices M: for each facet of the convex hull of the columns of M, the
+-- list of column indices lying on it; and whether the origin is in the
+-- interior of the convex hull.
+facetIndices = method()
+facetIndices Matrix := Sequence => M -> (
+    aM := augment M;  -- the columns as points (x, 1)
+    (ineqs, eqns) := fourierMotzkin aM;
+    H := transpose(-ineqs);  -- each row h has h * aM >= 0, with 0 exactly on a facet
+    originInside := numColumns eqns == 0 and all(flatten entries H_{numRows M}, x -> x > 0);
+    facets := for h in entries H list positions(flatten entries(matrix{h} * aM), x -> x == 0);
+    (facets, originInside)
+    )
+
+-- refinesFaceFan T: every cone of T lies in a facet of the convex hull of the
+-- vectors, i.e. T is the fan of a star triangulation of the vectors and 0.
+refinesFaceFan = method()
+refinesFaceFan Triangulation := Boolean => T -> (
+    (facets, originInside) := T.cache.facetIndices ??= facetIndices matrix T;
+    if not originInside then
+        error "refinesFaceFan: expected the origin in the interior of the convex hull of the vectors";
+    fs := facets/set;
+    all(max T, t -> any(fs, f -> isSubset(t, f)))
+    )
 
 allTriangulations = method(Options => options topcomAllTriangulations)
 allTriangulations Matrix := List => opts -> A -> (
@@ -1847,6 +1868,58 @@ doc ///
     (isWellDefined, Triangulation)
     fineStarTriangulation
     regularFineStarTriangulation
+///
+
+doc ///
+  Key
+    refinesFaceFan
+    (refinesFaceFan, Triangulation)
+  Headline
+    whether a fan refines the face fan of the convex hull of its vectors
+  Usage
+    refinesFaceFan T
+  Inputs
+    T:Triangulation
+      of a vector configuration $A$ (for example a complete simplicial fan),
+      with the origin in the interior of the convex hull of the columns of $A$
+  Outputs
+    :Boolean
+      whether the vectors of each maximal cone of $T$ lie on a common facet
+      of the convex hull of the columns of $A$
+  Description
+    Text
+      Let $P$ be the convex hull of the columns of $A$, with the origin in
+      its interior.  The face fan of $P$ is the fan of cones over the faces
+      of $P$.  A triangulation $T$ of $A$ refines it exactly when $T$ is the
+      fan of a star triangulation of the point configuration $A \cup \{0\}$
+      (every simplex containing the origin): the cones of $T$ are the cones
+      over the boundary simplices of that star triangulation.
+    Text
+      For example, take the square with corners $(\pm 1, \pm 1)$ and the two
+      edge midpoints $(1,0)$ and $(0,1)$.  The first fan below uses every
+      ray, and each cone lies on an edge of the square.  The second fan has
+      the cone spanned by $(1,0)$ and $(0,1)$, which lie on different edges.
+    Example
+      A = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1},{1,0},{0,1}}
+      T1 = triangulation(A, {{0,4},{0,5},{1,5},{1,2},{2,3},{3,4}})
+      T2 = triangulation(A, {{4,5},{1,5},{1,2},{2,3},{3,4}})
+      assert(isWellDefined T1 and isWellDefined T2)
+      refinesFaceFan T1
+      refinesFaceFan T2
+    Text
+      The fan from @TO regularFineFanTriangulation@ always refines the
+      face fan.
+    Example
+      refinesFaceFan regularFineFanTriangulation A
+  Caveat
+    This function does not check that $T$ is a triangulation; see
+    @TO (isWellDefined, Triangulation)@.  It is an error if the origin is
+    not in the interior of the convex hull of the vectors, which is always
+    the case for a triangulation of a point set.
+  SeeAlso
+    isStar
+    regularFineFanTriangulation
+    triangulation
 ///
 
 doc ///
@@ -4140,6 +4213,32 @@ TEST /// -- Strategy => Engine (coneInteriorLatticePoint) agrees with topcom.
   assert(not isRegularTriangulation(Tnr, Strategy => Engine))
   assert(regularTriangulationWeights(Tnr, Strategy => Engine) === null)
   assert(regularTriangulationWeights(Tnr, Strategy => Topcom) === null)
+///
+
+-*
+restart
+needsPackage "Triangulations"
+*-
+TEST /// -- refinesFaceFan: the fans of star triangulations of the vectors and the origin.
+  -- Square with two edge midpoints: fans that do and do not refine the face fan.
+  S = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1},{1,0},{0,1}}
+  assert refinesFaceFan triangulation(S, {{0,4},{0,5},{1,5},{1,2},{2,3},{3,4}})  -- fine
+  assert refinesFaceFan triangulation(S, {{0,4},{0,1},{1,2},{2,3},{3,4}})        -- skips (0,1)
+  assert(not refinesFaceFan triangulation(S, {{4,5},{1,5},{1,2},{2,3},{3,4}}))   -- cone {(1,0),(0,1)}
+  assert refinesFaceFan regularFineFanTriangulation S
+  -- Cube vertices: the star triangulations of the points and the origin, with
+  -- the origin dropped, are exactly the fans that refine the face fan (2^6 of them).
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+  fans = allTriangulations(C, Homogenize => false, Fine => false, RegularOnly => false, ConnectedToRegular => false)
+  -- the origin is column 8
+  pts = allTriangulations(C | map(ZZ^3, ZZ^1, 0), Fine => false, RegularOnly => false, ConnectedToRegular => false)
+  viaPoints = set for T in pts list (
+      if all(max T, s -> member(8, s)) then sort apply(max T, s -> delete(8, s)) else continue)
+  viaFans = set for T in fans list if refinesFaceFan T then max T else continue
+  assert(#viaFans == 64 and viaPoints === viaFans)
+  -- The origin must be in the interior of the convex hull of the vectors.
+  assert try (refinesFaceFan triangulation(transpose matrix {{0,0},{1,0},{0,1}}, {{0,1,2}}); false) else true
+  assert try (refinesFaceFan triangulation(transpose matrix {{1,0},{0,1}}, {{0,1}}); false) else true
 ///
 
 -*

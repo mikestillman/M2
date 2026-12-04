@@ -13,8 +13,8 @@
 
 newPackage(
         "Triangulations",
-        Version => "0.6", 
-        Date => "5 June 2026",
+        Version => "0.7",
+        Date => "4 December 2026",
         Authors => {{
                 Name => "Mike Stillman", 
                 Email => "mikestillman1@gmail.com",

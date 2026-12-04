@@ -147,7 +147,7 @@ cilpExactInterior := (A, x, tStar) -> (
     for s in scales do (
         w := apply(v, a -> round(s*a));
         if all(flatten entries(A * transpose matrix{w}), a -> a < 0) then (
-            g := gcd w;
+            g := abs gcd w;  -- abs: gcd {-3} is -3 in Macaulay2
             if debugLevel > 0 then
                 << "-- coneInteriorLatticePoint: scale " << s << " (bound " << B << ")" << endl;
             return apply(w, a -> a // g)
@@ -173,14 +173,14 @@ cilpExactCertificate := (A, y) -> (
         k := flatten entries K;
         if all(k, a -> a < 0) then k = - k;
         z := expand k;
-        if isCert z then (g := gcd z; return apply(z, a -> a // g))
+        if isCert z then (g := abs gcd z; return apply(z, a -> a // g))
         );
     -- (b) otherwise, rationalize y_S directly.
     ymin := min apply(S, i -> y#i);
     for d from 1 to 1000 do (
         zS := apply(S, i -> round(d * y#i / ymin));
         z := expand zS;
-        if isCert z then (g := gcd z; return apply(z, a -> a // g))
+        if isCert z then (g := abs gcd z; return apply(z, a -> a // g))
         );
     null)
 
@@ -474,11 +474,11 @@ weightsFromSecondaryConePoint(List, Matrix) := List => (t, Q) -> (
     wQ := flatten entries ((transpose Qq) * y);
     d := lcm apply(wQ, denominator);
     w := apply(wQ, x -> lift(d * x, ZZ));
-    g := gcd w;
+    g := abs gcd w;  -- abs: gcd {-3} is -3 in Macaulay2
     apply(w, x -> x // g)
     )
 
-isRegularTriangulation = method(Options => {DegreeMatrix => null, Strategy => Topcom})
+isRegularTriangulation = method(Options => {DegreeMatrix => null, Strategy => Engine})
 isRegularTriangulation Triangulation := Boolean => opts -> T -> (
     if opts.Strategy === Topcom then topcomIsRegularTriangulation T
     else if opts.Strategy === Engine then (
@@ -896,7 +896,7 @@ generateTriangulations = method(Options => {
         RegularOnly=>false,
         Fine => true,
         Homogenize => null,  -- Matrix form: null means true; (A, tri): see triangulation
-        Strategy => Topcom})
+        Strategy => Engine})
 generateTriangulations Triangulation := opts -> T0 -> (
     -- BFS over the bistellar-flip graph starting at T0.
     -- 'seen' records every triangulation we have ever encountered, regardless of
@@ -905,11 +905,8 @@ generateTriangulations Triangulation := opts -> T0 -> (
     -- 'queue' is both the BFS frontier and the result-so-far: a MutableList
     -- giving O(1) push (queue#(#queue) = x) and O(1) pop (advance nextIdx).
     -- Fine controls whether support-changing flips are considered (see neighbors).
-    -- Strategy selects the regularity test: Engine (uses
-    -- rawConeInteriorPoint on secondaryCone) or Topcom (subprocess).
-    isReg := if opts.Strategy === Topcom then topcomIsRegularTriangulation
-             else if opts.Strategy === Engine then x -> isRegularTriangulation(x, Strategy => Engine)
-             else error "expected Strategy => Topcom, ot Strategy => Engine";
+    -- Strategy selects the regularity test (see isRegularTriangulation).
+    isReg := T -> isRegularTriangulation(T, Strategy => opts.Strategy);
     seen := new MutableHashTable;
     seen#T0 = true;
     queue := new MutableList from {T0};
@@ -945,7 +942,7 @@ flipGraph = method(Options => {
         RegularOnly=>false,
         Fine => true,
         Homogenize => null,  -- Matrix form: null means true; (A, tri): see triangulation
-        Strategy => Topcom}
+        Strategy => Engine}
     )
 flipGraph Triangulation := HashTable => opts -> T0 -> (
     -- Breadth first search over the bistellar-flip graph starting at T0, recording both the
@@ -955,10 +952,8 @@ flipGraph Triangulation := HashTable => opts -> T0 -> (
     -- non-regular under RegularOnly => true), so we don't re-test it.
     -- Edges are recorded once per undirected pair, when discovered from the
     -- lower-indexed endpoint (j > i guard skips back-edges to already-processed nodes).
-    -- Strategy selects the regularity test (see generateTriangulations).
-    isReg := if opts.Strategy === Topcom then topcomIsRegularTriangulation
-             else if opts.Strategy === Engine then x -> isRegularTriangulation(x, Strategy => Engine)
-             else error "expected Strategy => Topcom, ot Strategy => Engine";
+    -- Strategy selects the regularity test (see isRegularTriangulation).
+    isReg := T -> isRegularTriangulation(T, Strategy => opts.Strategy);
     index := new MutableHashTable;
     index#T0 = 0;
     queue := new MutableList from {T0};
@@ -1017,7 +1012,7 @@ secondaryFan = method(Options => {
         Fine => false,
         Limit => infinity,
         DegreeMatrix => null,
-        Strategy => Topcom
+        Strategy => Engine
         })
 secondaryFan Triangulation := HashTable => opts -> T -> (
     Q := if opts.DegreeMatrix === null then degreeMatrix T else opts.DegreeMatrix;
@@ -1168,9 +1163,10 @@ doc ///
       passed through to @TO secondaryCone@.  Defaults to
       {\tt degreeMatrix T}.  Used only with {\tt Strategy => Engine}
     Strategy => Symbol
-      either {\tt Topcom} (the default: topcom's {\tt checkregularity}, run
-      as a separate process) or {\tt Engine} (a linear program on the
-      @TO secondaryCone@ in Macaulay2, much faster; see below)
+      either {\tt Engine} (the default: a linear program on the
+      @TO secondaryCone@ in Macaulay2, with an exactly checked answer; see
+      below) or {\tt Topcom} (topcom's {\tt checkregularity}, run as a
+      separate process, much slower)
   Outputs
     :Boolean
       whether the given triangulation is regular
@@ -1874,9 +1870,10 @@ doc ///
       passed through to @TO secondaryCone@.  Defaults to
       {\tt degreeMatrix T}.  Used only with {\tt Strategy => Engine}
     Strategy => Symbol
-      either {\tt Topcom} (the default: topcom's {\tt checkregularity}, run
-      as a separate process) or {\tt Engine} (a linear program on the
-      @TO secondaryCone@ in Macaulay2, much faster; see below)
+      either {\tt Engine} (the default: a linear program on the
+      @TO secondaryCone@ in Macaulay2, with an exactly checked answer; see
+      below) or {\tt Topcom} (topcom's {\tt checkregularity}, run as a
+      separate process, much slower)
   Outputs
     :List
       one height per column of the configuration, whose lower envelope
@@ -2051,6 +2048,9 @@ doc ///
       of the simplices in {\tt tri} decides, and an explicit value must agree
       with it, as in @TO triangulation@.  Not used by
       {\tt generateTriangulations T}.
+    Strategy => Symbol
+      the regularity test used with {\tt RegularOnly => true}: {\tt Engine}
+      (the default) or {\tt Topcom}; see @TO isRegularTriangulation@
   Outputs
     Ts:List
         of lists of integers, each such list represents a triangulation
@@ -2513,6 +2513,9 @@ doc ///
       {\tt true}.  For {\tt flipGraph(A, tri)}: the size of the simplices in
       {\tt tri} decides, and an explicit value must agree with it, as in
       @TO triangulation@.  Not used by {\tt flipGraph T}.
+    Strategy => Symbol
+      the regularity test used with {\tt RegularOnly => true}: {\tt Engine}
+      (the default) or {\tt Topcom}; see @TO isRegularTriangulation@
   Outputs
     G:HashTable
       with keys @TT "Triangulations"@ and @TT "Edges"@: @TT "G.Triangulations"@
@@ -2588,11 +2591,9 @@ doc ///
       shared charge matrix $Q$; defaults to {\tt degreeMatrix T}.  Every
       cone in the result is expressed in this Q's coordinates, so cones
       are directly comparable.
-    Strategy => String
-      either {\tt Engine} (uses @TO isRegularTriangulation@,
-      no subprocess) or {\tt Topcom} (default) (uses
-      @TO topcomIsRegularTriangulation@) for testing the regularity of
-      each triangulation found
+    Strategy => Symbol
+      the regularity test used for each triangulation found: {\tt Engine}
+      (the default) or {\tt Topcom}; see @TO isRegularTriangulation@
   Outputs
     F:HashTable
       with keys {\tt Triangulations}, {\tt Edges}, {\tt Cones},
@@ -4119,6 +4120,10 @@ restart
 needsPackage "Triangulations"
 *-
 TEST /// -- Strategy => Engine (coneInteriorLatticePoint) agrees with topcom.
+  debug Triangulations
+  -- One variable: gcd {-1} is -1 in Macaulay2, which used to flip the sign.
+  assert(coneInteriorLatticePoint matrix {{1}} == {true, {-1}})
+  assert(coneInteriorLatticePoint matrix {{-2}} == {true, {1}})
   -- inducesT(T, w): w is strictly inside the secondary cone of T.
   inducesT = (T, w) -> all(flatten entries (secondaryCone T * (degreeMatrix T * transpose matrix {w})), x -> x > 0)
   -- Complete fan: all 19 triangulations of 7 rays in RR^4 (17 regular).

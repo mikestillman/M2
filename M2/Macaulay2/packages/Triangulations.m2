@@ -269,16 +269,25 @@ triangulation(Matrix, List) := Triangulation => opts -> (A, tri) -> (
     else if homog =!= inferred then
         error("Homogenize => ", toString homog, " contradicts max simplex size ", sz, " for a ", d, "-row matrix");
     M := if homog then augment A else A;
-    vecs := transpose entries M;
-    sorted := tri/sort//sort; -- sort each simplex, then the list of simplices
+    newTriangulation(M, transpose entries M, tri)
+   )
+
+-- newTriangulation(M, vecs, tri): a Triangulation of the vector configuration M
+-- (vecs = transpose entries M), sharing M and vecs with other triangulations of
+-- the same configuration (e.g. all those found by one search).  For internal
+-- use: only the simplex sizes are checked (topcom output has been invalid; see
+-- topcomPlacing).  The simplices are sorted, and so is the list of them.
+newTriangulation = (M, vecs, tri) -> (
+    if not all(tri, t -> #t == numRows M) then
+        error "internal error: simplices of the wrong size";
     T := new Triangulation from {
         cache => new CacheTable,
         symbol vectors => vecs,
-        symbol max => sorted
+        symbol max => tri/sort//sort
         };
     T.cache.matrix = M;
     T
-   )
+    )
 triangulation(List, List) := Triangulation => opts -> (vecs, tri) -> (
     if #vecs == 0 then error "expected non-empty list of points or vectors";
     if not all(vecs, v -> instance(v, List)) then
@@ -668,7 +677,9 @@ refinesFaceFan Triangulation := Boolean => T -> (
 allTriangulations = method(Options => options topcomAllTriangulations)
 allTriangulations Matrix := List => opts -> A -> (
     tris := topcomAllTriangulations(A, opts);
-    for t in tris list triangulation(A, t, Homogenize => opts.Homogenize)
+    M := if opts.Homogenize then augment A else A;
+    vecs := transpose entries M;
+    for t in tris list newTriangulation(M, vecs, t)
     )
 
 -- triangulations A: all triangulations of the point set (Homogenize => true) or
@@ -733,7 +744,8 @@ triangulations Matrix := List => opts -> A -> (
         if #tris == 0 then
             error("triangulations: topcom returned no triangulations in " | maxAttempts | " attempts");
         );
-    Ts := for t in tris list triangulation(A, t, Homogenize => opts.Homogenize);
+    vecs := transpose entries M;
+    Ts := for t in tris list newTriangulation(M, vecs, t);
     if opts.RegularOnly and not topcomTestsRegularity then select(Ts, T -> isRegularTriangulation T)
     else Ts
     )
@@ -1044,7 +1056,7 @@ bistellarFlip(List,List) := (tri, affineCircuit) -> (
 bistellarFlip(Triangulation, List) := (T, affineCircuit) -> (
     tri := bistellarFlip(max T, affineCircuit);
     if tri === null then null else
-        triangulation(matrix T, tri, Homogenize => false)
+        newTriangulation(matrix T, vectors T, tri)
     )
 
 neighbors = method(Options => {Fine => true})
@@ -4564,6 +4576,17 @@ TEST /// -- triangulations: all triangulations with the requested properties.
   P = transpose matrix {{1,0},{2,0},{0,1},{-1,-1}}
   assert(triangulations(P, Homogenize => false, Fine => true) == {})
   assert(#triangulations(P, Homogenize => false) == 2)
+  -- All the triangulations found share one matrix: a marker put in the
+  -- (mutable) cache of the first one's matrix is seen by all the others.
+  -- (=== would not do: equal matrices are === even if they are distinct.)
+  sharesData = Ts -> (
+      marker := symbol marker;
+      (matrix first Ts).cache#marker = Ts;
+      all(Ts, T -> (matrix T).cache#?marker and (matrix T).cache#marker === Ts))
+  assert sharesData triangulations A
+  assert sharesData triangulations(F, Homogenize => false, RegularOnly => true)
+  assert sharesData allTriangulations A
+  assert sharesData generateTriangulations(oneTriangulation(A, Fine => true), Fine => false)
   -- A repeated point: no fine triangulation either.
   assert(triangulations(transpose matrix {{0,0},{1,0},{0,1},{1,0}}, Fine => true) == {})
   -- When must a fine triangulation exist (used only if topcom returns nothing)?

@@ -67,6 +67,7 @@ export {
 
     "allTriangulations",
     "triangulations",
+    "oneTriangulation",
     "generateTriangulations",
     "flipGraph",
     
@@ -84,6 +85,7 @@ export {
 
 protect Cones
 importFrom_"Core" {"raw", "rawConeInteriorPoint"}
+importFrom_"Topcom" {"callTopcom", "topcomPoints"}
 
 -----------------------------------------------------------
 -- Chirotope code.  This could potentially go elsewhere? --
@@ -734,6 +736,90 @@ triangulations Matrix := List => opts -> A -> (
     Ts := for t in tris list triangulation(A, t, Homogenize => opts.Homogenize);
     if opts.RegularOnly and not topcomTestsRegularity then select(Ts, T -> isRegularTriangulation T)
     else Ts
+    )
+
+-- rayRepresentatives M: one column index for each ray spanned by a nonzero
+-- column of M (the first such column); zero columns are omitted.
+rayRepresentatives = M -> (
+    seen := new MutableHashTable;
+    for j from 0 to numColumns M - 1 list (
+        c := flatten entries M_{j};
+        if all(c, x -> x == 0) then continue;
+        d := lcm apply(c, x -> denominator(x * 1_QQ));
+        v := apply(c, x -> lift(d * x * 1_QQ, ZZ));
+        g := abs gcd v;  -- abs: gcd {-3} is -3 in Macaulay2
+        p := apply(v, x -> x // g);
+        if seen#?p then continue;
+        seen#p = true;
+        j)
+    )
+
+-- pullVector(M, tri, v): the stellar subdivision of the triangulation tri of
+-- the columns of M at the unused column v: each simplex s whose cone contains
+-- v, with v = sum lambda_i M_i (i in s, lambda >= 0), is replaced by the
+-- simplices (s - {i}) + {v} for each i with lambda_i > 0.  The result is a
+-- triangulation using v, and it is regular if tri is (lift v slightly below).
+pullVector = (M, tri, v) -> (
+    MQ := promote(M, QQ);
+    flatten for s in tri list (
+        lam := flatten entries solve(MQ_s, MQ_{v});
+        if any(lam, x -> x < 0) then {s}
+        else for k from 0 to #s - 1 list (
+            if lam#k == 0 then continue;
+            sort append(delete(s#k, s), v))
+        )
+    )
+
+-- topcomPlacing(A, h): topcom's placing triangulation of the columns of A
+-- (points if h, vectors if not).  It is regular, but need not be fine.  We use
+-- it instead of topcom's fine triangulation (points2finetriang), which returns
+-- invalid output on some point sets (e.g. a cube with the center of a face).
+topcomPlacing = (A, h) -> (
+    (outfile, errfile) := callTopcom("points2placingtriang", {topcomPoints(A, Homogenize => h)});
+    value get outfile
+    )
+
+-- oneTriangulation A: one regular triangulation of the point set
+-- (Homogenize => true) or vector configuration (Homogenize => false) given by
+-- the columns of A; fine if Fine => true; null if there is none.
+--   1. A regular triangulation of one column per ray (R = rayRepresentatives):
+--      pointed (always, for a point set): topcom's placing triangulation;
+--      totally cyclic (0 in the interior of the convex hull): the cones over the
+--        boundary simplices of topcom's placing triangulation of the convex
+--        hull, as a point set (a regular fan);
+--      otherwise: the first regular one from triangulations (slow; TODO).
+--   2. If Fine => true: pull each unused column (this keeps regularity).
+-- The result is always regular, also with RegularOnly => false.
+oneTriangulation = method(Options => {
+        Homogenize => true,
+        Fine => false,
+        RegularOnly => false
+        })
+oneTriangulation Matrix := Triangulation => opts -> A -> (
+    M := if opts.Homogenize then augment A else A;
+    if rank M < numRows M then return null;  -- the columns do not span
+    if opts.Fine and not mustHaveTriangulation(M, true) then return null;
+    R := rayRepresentatives M;
+    MR := M_R;
+    -- tri0: a regular triangulation of the columns of MR, as indices into R
+    tri0 := if (coneInteriorLatticePoint(-(transpose MR)))#0 === true then (
+                -- pointed
+                if #R == numRows M then {toList(0 .. #R - 1)}
+                else topcomPlacing(MR, false))
+            else if (coneInteriorLatticePoint(-(transpose degreeMatrix MR)))#0 === true then (
+                -- totally cyclic: cones over the boundary of a regular
+                -- triangulation of the convex hull of the columns
+                polyTri := topcomPlacing(MR, true);
+                counts := new MutableHashTable;
+                for s in polyTri do for i from 0 to #s - 1 do (
+                    f := drop(s, {i, i});
+                    counts#f = (if counts#?f then counts#f else 0) + 1);
+                for f in keys counts list if counts#f == 1 then f else continue)
+            else max first triangulations(MR, Homogenize => false, RegularOnly => true);
+    tri := apply(tri0, s -> sort R_s);
+    if opts.Fine then
+        for v in toList(0 .. numColumns M - 1) - set flatten tri do tri = pullVector(M, tri, v);
+    triangulation(A, tri, Homogenize => opts.Homogenize)
     )
 
 delaunayWeights = method()
@@ -2222,6 +2308,69 @@ doc ///
   SeeAlso
     allTriangulations
     generateTriangulations
+    isRegularTriangulation
+    isFine
+    triangulation
+///
+
+doc ///
+  Key
+    oneTriangulation
+    (oneTriangulation, Matrix)
+    [oneTriangulation, Homogenize]
+    [oneTriangulation, Fine]
+    [oneTriangulation, RegularOnly]
+  Headline
+    one regular triangulation of a point set or vector configuration
+  Usage
+    oneTriangulation A
+    oneTriangulation(A, Homogenize => false, Fine => true)
+  Inputs
+    A:Matrix
+      over $\ZZ$ or $\QQ$, whose columns are the points (or vectors)
+    Homogenize => Boolean
+      {\tt true} (the default): the columns are points; {\tt false}: they
+      are vectors
+    Fine => Boolean
+      if {\tt true}, the triangulation uses every column
+    RegularOnly => Boolean
+      ignored: the triangulation returned is always regular
+  Outputs
+    :Triangulation
+      a regular triangulation of the columns of $A$ (fine, if
+      {\tt Fine => true}), or @TO null@ if there is none
+  Description
+    Text
+      The answer is computed without enumerating triangulations.  First a
+      regular triangulation is found: for a point set, or a pointed vector
+      configuration, topcom's placing triangulation; for a totally cyclic
+      vector configuration (the origin in the interior of the convex hull),
+      the cones over the boundary simplices of a placing triangulation of
+      the convex hull of the columns.  Then, if {\tt Fine => true}, each
+      unused column $v$ is added by a stellar subdivision: each cone
+      containing $v$ is replaced by the cones over $v$ and its facets not
+      containing $v$.  This keeps the triangulation regular.
+    Text
+      If the columns span, a triangulation exists, and a fine one exists
+      unless a column is zero or two columns are positive multiples of each
+      other (for a point set: a repeated point).
+    Example
+      A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+      T = oneTriangulation(A, Fine => true)
+      isWellDefined T and isRegularTriangulation T and isFine T
+    Text
+      A complete fan, using all the vertices of a cube and the center of
+      one face:
+    Example
+      C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}}
+      T = oneTriangulation(C, Homogenize => false, Fine => true)
+      isWellDefined T and isRegularTriangulation T and isFine T
+  Caveat
+    For a vector configuration that is neither pointed nor totally cyclic
+    (its cone contains a line, but is not everything), all regular
+    triangulations are computed first, which can be slow.
+  SeeAlso
+    triangulations
     isRegularTriangulation
     isFine
     triangulation
@@ -4425,6 +4574,62 @@ TEST /// -- triangulations: all triangulations with the requested properties.
   assert mustHaveTriangulation(F, true)
   assert mustHaveTriangulation(transpose matrix {{1,0},{-2,0},{0,1},{0,-1}}, true)  -- opposite is fine
   assert mustHaveTriangulation(transpose matrix {{1/2,0},{0,1},{-1,-1}}, true)      -- over QQ
+///
+
+-*
+restart
+needsPackage "Triangulations"
+*-
+TEST /// -- oneTriangulation: one regular (and fine, if asked) triangulation.
+  debug Triangulations
+  -- good(T, fine): T is a regular triangulation, and fine if asked.
+  good = (T, fine) -> T =!= null and isWellDefined T and isRegularTriangulation T and (not fine or isFine T)
+  -- Point set, and the cube with the center of a face, where topcom's
+  -- fine triangulation (points2finetriang) returns invalid output.
+  A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+  assert(good(oneTriangulation A, false) and good(oneTriangulation(A, Fine => true), true))
+  C9 = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}}
+  assert good(oneTriangulation(C9, Fine => true), true)
+  -- As vectors: a fine fan, refining the face fan.
+  T = oneTriangulation(C9, Homogenize => false, Fine => true)
+  assert(good(T, true) and refinesFaceFan T)
+  -- Pointed vector configuration; 7 rays in RR^4 (complete fan).
+  Pt = transpose matrix {{1,0,0},{1,1,0},{1,0,1},{1,1,1},{2,1,1}}
+  assert good(oneTriangulation(Pt, Homogenize => false, Fine => true), true)
+  F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
+  assert good(oneTriangulation(F, Homogenize => false, Fine => true), true)
+  -- Totally cyclic with a column inside the convex hull: it must be pulled in.
+  TC = transpose matrix {{2,2},{-2,2},{-2,-2},{2,-2},{1,0}}
+  assert good(oneTriangulation(TC, Homogenize => false, Fine => true), true)
+  -- A half plane: neither pointed nor totally cyclic.
+  HP = transpose matrix {{1,0},{-1,0},{0,1}}
+  assert good(oneTriangulation(HP, Homogenize => false, Fine => true), true)
+  -- No fine triangulation: parallel vectors, a zero vector, a repeated point.
+  P = transpose matrix {{1,0},{2,0},{0,1},{-1,-1}}
+  Z = transpose matrix {{1,0},{0,0},{0,1},{-1,-1}}
+  Rep = transpose matrix {{0,0},{1,0},{0,1},{1,0},{1,1}}
+  assert(oneTriangulation(P, Homogenize => false, Fine => true) === null)
+  assert(oneTriangulation(Z, Homogenize => false, Fine => true) === null)
+  assert(oneTriangulation(Rep, Fine => true) === null)
+  assert(good(oneTriangulation(P, Homogenize => false), false) and good(oneTriangulation Rep, false))
+  -- The columns do not span.
+  assert(oneTriangulation(transpose matrix {{1,0,0},{0,1,0}}, Homogenize => false) === null)
+  -- Pulling a vector on a face shared by two cones subdivides both: the fan of
+  -- P^3 (rays e1, e2, e3, -e1-e2-e3), and v = e1+e2 on the face {e1, e2}.
+  P3 = matrix {{1,0,0,-1,1},{0,1,0,-1,1},{0,0,1,-1,0}}
+  pulled = pullVector(P3, {{0,1,2},{0,1,3},{0,2,3},{1,2,3}}, 4)
+  assert(set pulled === set {{1,2,4},{0,2,4},{1,3,4},{0,3,4},{0,2,3},{1,2,3}})
+  assert isWellDefined triangulation(P3, pulled)
+  -- Random point sets and vector configurations.
+  setRandomSeed 11
+  for k to 12 do (
+      R := random(ZZ^3, ZZ^9, Height => 4);
+      h := odd k;
+      M := if h then augment R else R;
+      if rank M < numRows M then continue;
+      assert good(oneTriangulation(R, Homogenize => h), false);
+      if mustHaveTriangulation(M, true) then assert good(oneTriangulation(R, Homogenize => h, Fine => true), true)
+      else assert(oneTriangulation(R, Homogenize => h, Fine => true) === null))
 ///
 
 -*

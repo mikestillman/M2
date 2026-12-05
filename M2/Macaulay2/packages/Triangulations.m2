@@ -419,8 +419,11 @@ fineStarTriangulation(Matrix, List) := List => opts -> (A, tri) -> (
 -- TODO: is this really a regular triangulation?
 -- I think it might be, as long as the cone index is not used in regularFineTriangulation.
 regularFineStarTriangulation = method(Options => options fineStarTriangulation)
-regularFineStarTriangulation Matrix := List => opts -> (A) ->
-    fineStarTriangulation(A, topcomRegularFineTriangulation A, opts)
+regularFineStarTriangulation Matrix := List => opts -> (A) -> (
+    T := oneTriangulation(A, Fine => true);
+    if T === null then error "regularFineStarTriangulation: no fine triangulation of the points exists";
+    fineStarTriangulation(A, max T, opts)
+    )
 
 -- For a non-acyclic vector configuration A whose columns all lie on the
 -- boundary of conv(A) and whose origin is interior to conv(A), this
@@ -436,9 +439,10 @@ regularFineStarTriangulation Matrix := List => opts -> (A) ->
 -- omitted -- the omitted vertex is the implicit origin.)
 regularFineFanTriangulation = method()
 regularFineFanTriangulation Matrix := Triangulation => A -> (
-    polyTri := topcomRegularFineTriangulation A;  -- Homogenize=>true default
-    if polyTri === null then
-        error "topcom failed to triangulate conv(A)";
+    polyT := oneTriangulation(A, Fine => true);  -- of the columns, as points
+    if polyT === null then
+        error "regularFineFanTriangulation: no fine triangulation of the columns, as points, exists";
+    polyTri := max polyT;
     myfacets := first facetIndices A;
     tri := sort unique flatten for f in polyTri list for g in myfacets list (
         a := toList(set g * set f);
@@ -525,46 +529,24 @@ topcomRegularTriangulationWeights Triangulation := opts -> T -> (
     )
 
 regularFineTriangulation = method(Options => {Homogenize => true})
-regularFineTriangulation Matrix := Triangulation => opts -> (A) -> (
-    -- topcomRegularFineTriangulation with Homogenize => false can return a
-    -- non-triangulation when A is non-acyclic; route around it in that case.
-    if not opts.Homogenize and not isPointed posHull A then (
-        T := regularFineFanTriangulation A;
-        if isFine T then return T;
-        -- No fine triangulation may exist (e.g., a zero column has no role
-        -- as a ray); fall through to null in that case.
-        return try makeFine T else null;
-        );
-    tri := topcomRegularFineTriangulation(A, opts);
-    if tri === null then null else
-        triangulation(A, tri, opts)
-    )
+-- regularFineTriangulation A: oneTriangulation (topcom's placing
+-- triangulation, made fine by stellar subdivisions).  We do not use topcom's
+-- fine triangulation (topcomRegularFineTriangulation): it is wrong on some
+-- point sets, and on non-acyclic vector configurations.
+regularFineTriangulation Matrix := Triangulation => opts -> (A) ->
+    oneTriangulation(A, Homogenize => opts.Homogenize, Fine => true)
 
--- Walk T0 to a fine triangulation via support-increasing bistellar
--- flips: at each step, take a neighbor (via @TO neighbors@ with
--- {\tt Fine => false}) whose support strictly contains the current
--- support; repeat until fine.  Errors if no such flip exists at a
--- non-fine state.
+-- makeFine T0: add each unused column, in column order, by a stellar
+-- subdivision (pullVector).  These are exactly the support-increasing
+-- bistellar flips; they keep the triangulation regular.
 makeFine = method()
 makeFine Triangulation := Triangulation => T0 -> (
-    T := T0;
-    n := numcols matrix T;
-    while not isFine T do (
-        usedCount := # unique flatten max T;
-        next := null;
-        for cT1 in neighbors(T, Fine => false) do (
-            T1 := cT1#1;
-            if # unique flatten max T1 > usedCount then (
-                next = T1;
-                break;
-                );
-            );
-        if next === null then
-            error("makeFine: no support-increasing flip available at support size "
-                | toString usedCount | " of " | toString n);
-        T = next;
-        );
-    T
+    M := matrix T0;
+    if not mustHaveTriangulation(M, true) then
+        error "makeFine: no fine triangulation exists (a column is zero, or two columns are positive multiples)";
+    tri := max T0;
+    for v in toList(0 .. numColumns M - 1) - set flatten tri do tri = pullVector(M, tri, v);
+    newTriangulation(M, vectors T0, tri)
     )
 
 -- regularFineTriangulation(Triangulation): walk to a fine + regular
@@ -598,42 +580,13 @@ regularFineTriangulation Triangulation := Triangulation => opts -> T0 -> (
         | "this is rare and worth reporting if encountered.")
     )
 
--- Find SOME (not necessarily fine, not necessarily regular)
--- triangulation of the vector configuration A.  Useful as a seed for
--- @TO flipGraph@ or @TO generateTriangulations@ when A is non-acyclic
--- and @TO topcomRegularFineTriangulation@ (Homogenize => false) is
--- unreliable.
---
--- Strategy: triangulate the point configuration `homogenize A` with
--- topcom (which works correctly for any A) into d-dimensional simplices
--- (each a (d+1)-subset of columns); the (d-1)-faces that appear in
--- exactly one polytope simplex are the boundary (d-1)-faces of conv(A).
--- For a non-acyclic A (0 in the interior of conv(A)) the cones over
--- these boundary faces form a complete simplicial fan, i.e., a
--- vector-configuration triangulation of A.  Columns in the strict
--- interior of conv(A) are missed; insertion flips can be used to add
--- them if a fine triangulation is required.
+-- someTriangulation A: a regular triangulation of the vector configuration A,
+-- fine if a fine one exists (oneTriangulation, Homogenize => false).
 someTriangulation = method()
 someTriangulation Matrix := Triangulation => A -> (
-    d := numrows A;
-    assert(rank A == d);
-    if isPointed posHull A then (
-        -- Acyclic: existing topcom path is reliable for vector configs.
-        T := regularFineTriangulation(A, Homogenize => false);
-        if T === null then error "topcom failed to find a triangulation";
-        return T;
-        );
-    -- Non-acyclic case.
-    polyTri := topcomRegularFineTriangulation(A, Homogenize => true);
-    if polyTri === null then error "topcom failed on homogenized configuration";
-    counts := new MutableHashTable;
-    for sigma in polyTri do
-        for i from 0 to #sigma - 1 do (
-            face := sort drop(sigma, {i, i});
-            counts#face = if counts#?face then counts#face + 1 else 1;
-            );
-    boundary := for k in keys counts list if counts#k == 1 then k else continue;
-    triangulation(A, boundary, Homogenize => false)
+    T := oneTriangulation(A, Homogenize => false, Fine => true) ?? oneTriangulation(A, Homogenize => false);
+    if T === null then error "someTriangulation: the columns of A do not span";
+    T
     )
 
 -- isFine, isStar only look at the indices; they do not check that T is a
@@ -828,10 +781,8 @@ oneTriangulation Matrix := Triangulation => opts -> A -> (
                     counts#f = (if counts#?f then counts#f else 0) + 1);
                 for f in keys counts list if counts#f == 1 then f else continue)
             else max first triangulations(MR, Homogenize => false, RegularOnly => true);
-    tri := apply(tri0, s -> sort R_s);
-    if opts.Fine then
-        for v in toList(0 .. numColumns M - 1) - set flatten tri do tri = pullVector(M, tri, v);
-    triangulation(A, tri, Homogenize => opts.Homogenize)
+    T := triangulation(A, apply(tri0, s -> sort R_s), Homogenize => opts.Homogenize);
+    if opts.Fine then makeFine T else T
     )
 
 delaunayWeights = method()
@@ -1554,15 +1505,14 @@ doc ///
   Outputs
     T:Triangulation
       a regular fine triangulation, or @TO null@ if no such triangulation
-      exists (Matrix form, when {\tt Homogenize => false})
+      exists (Matrix form)
   Description
     Text
-      With a Matrix input, constructs a regular fine triangulation by
-      calling @TO "Topcom::topcomRegularFineTriangulation"@ and wrapping
-      the result in a @TO Triangulation@.  When {\tt Homogenize => false}
-      and $A$ is non-acyclic, topcom is unreliable; in that case the
-      result is built via @TO regularFineFanTriangulation@ (and, if it
-      is not already fine, refined via @TO makeFine@).
+      With a Matrix input, this is
+      {\tt oneTriangulation(A, Homogenize => ..., Fine => true)}: see
+      @TO oneTriangulation@.  (It does not use topcom's fine triangulation,
+      @TO "Topcom::topcomRegularFineTriangulation"@, which is wrong on some
+      point sets and on non-acyclic vector configurations.)
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
       T = regularFineTriangulation A
@@ -1570,9 +1520,9 @@ doc ///
       isRegularTriangulation T
     Text
       Given a @TO Triangulation@ $T_0$ that is not (yet) fine or regular,
-      this walks the bistellar flip graph: first via support-increasing
-      flips (@TO makeFine@) to reach a fine triangulation, then via fine
-      flips until a regular one is encountered.  Errors if the second
+      this first makes it fine with @TO makeFine@ (which keeps it regular,
+      if it is), then walks through fine flips until a regular one is
+      encountered.  Errors if the second
       stage exhausts the fine-flip-connected component without finding a
       regular triangulation.
     Example
@@ -1583,18 +1533,18 @@ doc ///
       isFine T
       isRegularTriangulation T
   Caveat
-    On the Matrix form with {\tt Homogenize => false}, the function
-    returns @TO null@ when @TO makeFine@ fails to reach a fine
-    triangulation by support-increasing flips (for instance when $A$
-    has a zero column, which cannot be a ray of any maximal cone).
+    On the Matrix form, the function returns @TO null@ when no fine
+    triangulation exists: when the columns do not span, a column is zero,
+    or two columns are positive multiples of each other (for a point set:
+    a repeated point).
   SeeAlso
+    oneTriangulation
     triangulation
     isRegularTriangulation
     isFine
     someTriangulation
     regularFineFanTriangulation
     makeFine
-    "Topcom::topcomRegularFineTriangulation"
 ///
 
 doc ///
@@ -1602,7 +1552,7 @@ doc ///
     makeFine
     (makeFine, Triangulation)
   Headline
-    walk to a fine triangulation by support-increasing bistellar flips
+    make a triangulation fine by stellar subdivisions
   Usage
     T = makeFine T0
   Inputs
@@ -1610,24 +1560,20 @@ doc ///
       a triangulation, possibly non-fine (some columns of $A$ unused)
   Outputs
     T:Triangulation
-      a fine triangulation reached from $T_0$ by a sequence of
-      support-increasing bistellar flips
+      a fine triangulation obtained from $T_0$ by adding the unused columns
   Description
     Text
-      At each step, this function inspects @TO neighbors@$(T, {\tt Fine\, =>\, false})$
-      and follows the first neighbor whose support (set of column indices
-      used by its maximal simplices) is a strict superset of $T$'s
-      support.  It repeats until $T$ is fine, or errors when no
-      support-increasing neighbor is available at the current $T$.
+      Each unused column $v$, in column order, is added by a stellar
+      subdivision: each cone of $T_0$ containing $v$ is replaced by the cones
+      spanned by $v$ and the facets of that cone that do not contain $v$.
+      These are
+      exactly the support-increasing bistellar flips.  A stellar subdivision
+      of a regular triangulation is regular, so if $T_0$ is regular, so is
+      the result.
     Text
-      The greedy choice is cheap to compute and usually reaches a fine
-      triangulation quickly, but it is not exhaustive: it never takes a
-      flip that keeps the support the same size, so it can stall at a
-      non-fine $T$ even when a fine triangulation is reachable via a
-      longer sequence of flips that mixes support-increasing and
-      equal-support steps.  Failure of this function therefore means
-      "the support-monotone walk got stuck," not necessarily "no fine
-      triangulation exists."
+      It is an error if no fine triangulation exists, which happens exactly
+      when a column is zero or two columns are positive multiples of each
+      other (for a point set: a repeated point).
     Example
       A = transpose matrix {{-1,-1,1,1},{-1,-1,1,2},{-1,-1,2,1},{-1,3,-1,-1},{2,-1,-1,-1},{-1,1,0,0}}
       t0 = triangulation(A, {{0,1,2,3},{0,1,2,4},{0,1,3,4},{0,2,3,4},{1,2,3,4}})
@@ -1663,7 +1609,7 @@ doc ///
       Implements the classical "star fan" construction:
     Text
       $\bullet$ compute a regular fine triangulation of $\mathrm{conv}(A)$
-      as a point configuration (@TO regularFineTriangulation@);
+      as a point configuration (@TO oneTriangulation@);
     Text
       $\bullet$ for each polytope simplex $f$ and each boundary facet $g$
       of $\mathrm{conv}(A)$, take $f \cap g$; the size-$d$ intersections
@@ -1686,8 +1632,8 @@ doc ///
     If some column of $A$ lies in the interior of $\mathrm{conv}(A)$, the
     construction still returns a valid triangulation (and is still
     regular and star-at-origin), but interior columns are silently
-    omitted, so the result will not be fine.  Use insertion flips
-    (@TO neighbors@ with {\tt Fine => false}) to add them.
+    omitted, so the result will not be fine.  @TO makeFine@ adds them
+    (but the result no longer refines the face fan).
   SeeAlso
     someTriangulation
     regularFineTriangulation
@@ -1710,17 +1656,16 @@ doc ///
       assumed to have full row rank
   Outputs
     T:Triangulation
-      a triangulation of $A$ as a vector configuration
+      a regular triangulation of $A$ as a vector configuration, fine if a
+      fine one exists
   Description
     Text
-      Returns some triangulation of the vector configuration $A$, useful
-      as a seed for @TO flipGraph@ or @TO generateTriangulations@.  Unlike
-      @TO regularFineTriangulation@ with {\tt Homogenize => false}, this
-      function is reliable on non-acyclic configurations (where the
-      origin lies in the interior of $\mathrm{conv}(A)$).  The returned
-      triangulation need not be fine; columns in the strict interior of
-      $\mathrm{conv}(A)$ are omitted.  When @TO posHull@$(A)$ is pointed,
-      this defers to @TO regularFineTriangulation@.
+      Returns a triangulation of the vector configuration $A$, useful as a
+      starting point for @TO flipGraph@ or @TO generateTriangulations@:
+      {\tt oneTriangulation(A, Homogenize => false, Fine => true)} if a
+      fine triangulation exists, and otherwise
+      {\tt oneTriangulation(A, Homogenize => false)}.  This works for any
+      vector configuration (acyclic, totally cyclic, or neither).
     Example
       A = transpose matrix {{-1,-1,1,1},{-1,-1,1,2},{-1,-1,2,1},{-1,3,-1,-1},{2,-1,-1,-1},{-1,1,0,0}}
       isPointed posHull A
@@ -1728,15 +1673,8 @@ doc ///
       isWellDefined T
       isFine T
       isRegularTriangulation T
-    Text
-      Strategy: triangulate {\tt homogenize}$(A)$ as a point configuration
-      (which @TO "Topcom::topcomRegularFineTriangulation"@ handles
-      correctly for any $A$); the resulting $d$-dimensional polytope
-      simplices each have $d{+}1$ vertices.  The $(d{-}1)$-subsets
-      appearing in exactly one polytope simplex are the boundary
-      $(d{-}1)$-faces of $\mathrm{conv}(A)$.  For a non-acyclic $A$ the
-      cones over these boundary faces form a complete simplicial fan.
   SeeAlso
+    oneTriangulation
     regularFineTriangulation
     triangulation
     flipGraph
@@ -1807,12 +1745,12 @@ doc ///
   Outputs
     :List
       a list of simplices forming a star triangulation, equivalent to
-      {\tt fineStarTriangulation(A, topcomRegularFineTriangulation A)}
+      {\tt fineStarTriangulation(A, max oneTriangulation(A, Fine => true))}
   Description
     Text
       Convenience wrapper that computes a regular fine triangulation of
-      $A$'s boundary via topcom and then cones each boundary simplex to
-      the chosen center.
+      the points (@TO oneTriangulation@) and then cones each of its
+      boundary simplices to the chosen center.
     Example
       A = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1}}
       regularFineStarTriangulation A
@@ -4294,11 +4232,11 @@ TEST /// -- all functions, on a non-acyclic vector configuration.
   assert(set G1.Triangulations === set {t0, t1, t2})
   assert(set G2.Triangulations === set {t0, t1, t2})
 
-  -- someTriangulation handles non-acyclic A (topcomRegularFineTriangulation
-  -- with Homogenize=>false is unreliable here).
+  -- someTriangulation handles non-acyclic A; it is fine when possible, and t1
+  -- is the only fine triangulation here.
   T = someTriangulation A
   assert isWellDefined T
-  assert(T === t1) -- on this example the boundary-faces construction yields the fine star
+  assert(T === t1)
 
   -- regularFineFanTriangulation computes a regular fine fan by computing a
   -- regular fine triangulation of the convex hull of A (as a point
@@ -4653,6 +4591,33 @@ TEST /// -- oneTriangulation: one regular (and fine, if asked) triangulation.
       assert good(oneTriangulation(R, Homogenize => h), false);
       if mustHaveTriangulation(M, true) then assert good(oneTriangulation(R, Homogenize => h, Fine => true), true)
       else assert(oneTriangulation(R, Homogenize => h, Fine => true) === null))
+///
+
+-*
+restart
+needsPackage "Triangulations"
+*-
+TEST /// -- constructors no longer use topcom's fine triangulation; makeFine.
+  -- good(T, fine): T is a regular triangulation, and fine if asked.
+  good = (T, fine) -> T =!= null and isWellDefined T and isRegularTriangulation T and (not fine or isFine T)
+  -- The cube with the center of a face: topcom's fine triangulation is invalid here.
+  C9 = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}}
+  assert good(regularFineTriangulation C9, true)
+  assert good(regularFineTriangulation(C9, Homogenize => false), true)
+  T = regularFineFanTriangulation C9
+  assert(good(T, true) and refinesFaceFan T)
+  assert good(someTriangulation C9, true)
+  star = regularFineStarTriangulation C9  -- the origin is the new column 9
+  assert good(triangulation(C9 | map(ZZ^3, ZZ^1, 0), star), true)
+  -- makeFine adds the missing columns by stellar subdivisions, keeping regularity:
+  -- the 5 x 5 grid, starting from a triangulation of its 4 corners.
+  sq = transpose matrix flatten for i from 0 to 4 list for j from 0 to 4 list {i,j}
+  T0 = triangulation(sq, {{0,4,24},{0,20,24}})
+  assert(good(T0, false) and not isFine T0)
+  assert good(makeFine T0, true)
+  -- No fine triangulation: makeFine is an error.
+  P = transpose matrix {{1,0},{2,0},{0,1},{-1,-1}}
+  assert try (makeFine triangulation(P, {{0,2},{2,3},{0,3}}); false) else true
 ///
 
 -*

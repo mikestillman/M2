@@ -68,6 +68,10 @@ export {
     "allTriangulations",
     "triangulations",
     "oneTriangulation",
+    "simplicialFans",
+    "oneSimplicialFan",
+    "starTriangulations",
+    "oneStarTriangulation",
     "generateTriangulations",
     "flipGraph",
     
@@ -442,13 +446,7 @@ regularFineFanTriangulation Matrix := Triangulation => A -> (
     polyT := oneTriangulation(A, Fine => true);  -- of the columns, as points
     if polyT === null then
         error "regularFineFanTriangulation: no fine triangulation of the columns, as points, exists";
-    polyTri := max polyT;
-    myfacets := first facetIndices A;
-    tri := sort unique flatten for f in polyTri list for g in myfacets list (
-        a := toList(set g * set f);
-        if #a < numRows A then continue else sort a
-        );
-    triangulation(A, tri, Homogenize => false)
+    triangulation(A, boundaryFan(A, max polyT, first facetIndices A), Homogenize => false)
     )
 
 
@@ -783,6 +781,72 @@ oneTriangulation Matrix := Triangulation => opts -> A -> (
             else max first triangulations(MR, Homogenize => false, RegularOnly => true);
     T := triangulation(A, apply(tri0, s -> sort R_s), Homogenize => opts.Homogenize);
     if opts.Fine then makeFine T else T
+    )
+
+-- simplicialFans A, oneSimplicialFan A: the (fine, regular, by default)
+-- triangulations of the vector configuration A, i.e. simplicial fans.
+simplicialFans = method(Options => {
+        Fine => true,
+        RegularOnly => true,
+        ConnectedToRegular => null
+        })
+simplicialFans Matrix := List => opts -> A ->
+    triangulations(A, Homogenize => false, Fine => opts.Fine,
+        RegularOnly => opts.RegularOnly, ConnectedToRegular => opts.ConnectedToRegular)
+
+oneSimplicialFan = method(Options => {Fine => true, RegularOnly => true})
+oneSimplicialFan Matrix := Triangulation => opts -> A ->
+    oneTriangulation(A, Homogenize => false, Fine => opts.Fine)
+
+-- starSetup A: for star triangulations of the columns of A and the origin.
+-- Checks that the origin is in the interior of the convex hull and is not a
+-- column; returns the facets (lists of column indices) of the convex hull.
+starSetup = (A, fn) -> (
+    if any(entries transpose A, c -> all(c, x -> x == 0)) then
+        error(fn | ": expected the columns to be nonzero (the origin is added)");
+    (facets, originInside) := facetIndices A;
+    if not originInside then
+        error(fn | ": expected the origin in the interior of the convex hull of the columns");
+    facets
+    )
+
+-- starTriangulations A: the (fine, regular, by default) star triangulations of
+-- the point set A + origin, returned as fans on A (the origin is dropped).
+-- Computed on the point set (topcom's regular search, if RegularOnly), keeping
+-- the triangulations in which every simplex contains the origin.  A column in
+-- the interior of the convex hull is in no star triangulation.
+starTriangulations = method(Options => {Fine => true, RegularOnly => true})
+starTriangulations Matrix := List => opts -> A -> (
+    facets := starSetup(A, "starTriangulations");
+    n := numColumns A;
+    if opts.Fine and #unique flatten facets < n then return {};  -- an interior column
+    A0 := A | matrix(ring A, toList(numRows A : {0}));  -- the origin is column n
+    vecs := transpose entries A;
+    for T in triangulations(A0, Fine => opts.Fine, RegularOnly => opts.RegularOnly) list (
+        if not all(max T, s -> member(n, s)) then continue;
+        newTriangulation(A, vecs, apply(max T, s -> delete(n, s))))
+    )
+
+-- boundaryFan(A, tri, facets): the cones over the boundary simplices of the
+-- triangulation tri of the columns of A as points (simplices of size d+1),
+-- where facets are the facets of the convex hull (lists of column indices).
+boundaryFan = (A, tri, facets) -> (
+    fs := facets/set;
+    sort unique flatten for s in tri list for f in fs list (
+        b := sort toList(f * set s);
+        if #b == numRows A then b else continue)
+    )
+
+-- oneStarTriangulation A: one regular star triangulation of A + origin (fine
+-- by default), as a fan on A: the cones over the boundary simplices of a
+-- regular (fine) triangulation of the points A.
+oneStarTriangulation = method(Options => {Fine => true, RegularOnly => true})
+oneStarTriangulation Matrix := Triangulation => opts -> A -> (
+    facets := starSetup(A, "oneStarTriangulation");
+    if opts.Fine and #unique flatten facets < numColumns A then return null;  -- an interior column
+    polyT := oneTriangulation(A, Fine => true) ?? oneTriangulation A;
+    T := triangulation(A, boundaryFan(A, max polyT, facets), Homogenize => false);
+    if opts.Fine and not isFine T then null else T
     )
 
 delaunayWeights = method()
@@ -2324,6 +2388,124 @@ doc ///
     isRegularTriangulation
     isFine
     triangulation
+///
+
+doc ///
+  Key
+    simplicialFans
+    (simplicialFans, Matrix)
+    [simplicialFans, Fine]
+    [simplicialFans, RegularOnly]
+    [simplicialFans, ConnectedToRegular]
+    oneSimplicialFan
+    (oneSimplicialFan, Matrix)
+    [oneSimplicialFan, Fine]
+    [oneSimplicialFan, RegularOnly]
+  Headline
+    the simplicial fans with rays among given vectors
+  Usage
+    simplicialFans A
+    oneSimplicialFan A
+  Inputs
+    A:Matrix
+      over $\ZZ$ or $\QQ$, whose columns are the vectors
+    Fine => Boolean
+      if {\tt true} (the default), only fans using every column as a ray
+    RegularOnly => Boolean
+      if {\tt true} (the default), only regular fans (for a complete fan:
+      the projective fans); {\tt oneSimplicialFan} always returns a regular
+      fan
+    ConnectedToRegular => Boolean
+      see @TO triangulations@
+  Outputs
+    :{List,Triangulation}
+      {\tt simplicialFans}: all such fans, as @TO Triangulation@s of the
+      vector configuration $A$; {\tt oneSimplicialFan}: one of them, or
+      @TO null@ if there is none
+  Description
+    Text
+      These are the triangulations of the vector configuration $A$:
+      {\tt simplicialFans A} is
+      {\tt triangulations(A, Homogenize => false, Fine => true, RegularOnly => true)},
+      and {\tt oneSimplicialFan A} is
+      {\tt oneTriangulation(A, Homogenize => false, Fine => true)}.  When
+      the origin is in the interior of the convex hull of the columns, the
+      fans are complete.
+    Example
+      F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
+      #simplicialFans F
+      #simplicialFans(F, Fine => false, RegularOnly => false)
+      T = oneSimplicialFan F
+      isWellDefined T and isRegularTriangulation T and isFine T
+  SeeAlso
+    triangulations
+    oneTriangulation
+    starTriangulations
+///
+
+doc ///
+  Key
+    starTriangulations
+    (starTriangulations, Matrix)
+    [starTriangulations, Fine]
+    [starTriangulations, RegularOnly]
+    oneStarTriangulation
+    (oneStarTriangulation, Matrix)
+    [oneStarTriangulation, Fine]
+    [oneStarTriangulation, RegularOnly]
+  Headline
+    the star triangulations of a point set and the origin, as fans
+  Usage
+    starTriangulations A
+    oneStarTriangulation A
+  Inputs
+    A:Matrix
+      over $\ZZ$ or $\QQ$, whose columns are nonzero points, with the
+      origin in the interior of their convex hull
+    Fine => Boolean
+      if {\tt true} (the default), only triangulations using every column
+    RegularOnly => Boolean
+      if {\tt true} (the default), only regular triangulations;
+      {\tt oneStarTriangulation} always returns a regular one
+  Outputs
+    :{List,Triangulation}
+      {\tt starTriangulations}: all such triangulations, as fans on $A$
+      (@TO Triangulation@s of the vector configuration $A$);
+      {\tt oneStarTriangulation}: one of them, or @TO null@ if there is none
+  Description
+    Text
+      A star triangulation of the point set $A \cup \{0\}$ is one in which
+      every simplex contains the origin.  It is returned as the fan of cones
+      over its boundary simplices: the origin is dropped, and the indices are
+      the column indices of $A$.  These fans are exactly the triangulations
+      of $A$ (as vectors) that refine the face fan of the convex hull, see
+      @TO refinesFaceFan@.  For the lattice points (other than the origin)
+      of a reflexive polytope, the fine regular star triangulations are the
+      FRSTs.
+    Text
+      {\tt starTriangulations} triangulates the point set $A \cup \{0\}$
+      (see @TO triangulations@) and keeps the star triangulations.
+      {\tt oneStarTriangulation} takes the cones over the boundary simplices
+      of a regular fine triangulation of the points $A$
+      (@TO oneTriangulation@); this fan is regular.
+    Text
+      A column in the interior of the convex hull is in no star
+      triangulation, so with {\tt Fine => true} the answer is then empty.
+    Example
+      C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+      #starTriangulations C
+      #starTriangulations(C, RegularOnly => false)
+      T = oneStarTriangulation C
+      refinesFaceFan T
+  Caveat
+    It is an error if the origin is not in the interior of the convex hull
+    of the columns, or if a column is zero (the origin is added by the
+    function).
+  SeeAlso
+    refinesFaceFan
+    simplicialFans
+    triangulations
+    regularFineFanTriangulation
 ///
 
 doc ///
@@ -4618,6 +4800,39 @@ TEST /// -- constructors no longer use topcom's fine triangulation; makeFine.
   -- No fine triangulation: makeFine is an error.
   P = transpose matrix {{1,0},{2,0},{0,1},{-1,-1}}
   assert try (makeFine triangulation(P, {{0,2},{2,3},{0,3}}); false) else true
+///
+
+-*
+restart
+needsPackage "Triangulations"
+*-
+TEST /// -- simplicialFans, oneSimplicialFan, starTriangulations, oneStarTriangulation.
+  -- good(T, fine): T is a regular triangulation, and fine if asked.
+  good = (T, fine) -> T =!= null and isWellDefined T and isRegularTriangulation T and (not fine or isFine T)
+  -- simplicialFans is triangulations on the vector configuration (fine, regular by default).
+  F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
+  assert(#simplicialFans F == 10 and #simplicialFans(F, Fine => false, RegularOnly => false) == 19)
+  assert good(oneSimplicialFan F, true)
+  -- Star triangulations of the cube vertices and the origin, as fans: the same
+  -- as the fans refining the face fan.  46 are regular (64 in all).
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+  stars = starTriangulations C
+  assert(#stars == 46)
+  assert(set(stars/max) === set((select(simplicialFans C, refinesFaceFan))/max))
+  assert all(stars, T -> refinesFaceFan T and isRegularTriangulation T and isFine T)
+  T = oneStarTriangulation C
+  assert(good(T, true) and refinesFaceFan T)
+  -- The boundary of the 3 x 3 square: 16 star triangulations, 1 of them fine.
+  S8 = transpose matrix {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}}
+  assert(#starTriangulations(S8, Fine => false, RegularOnly => false) == 16)
+  assert(#starTriangulations S8 == 1)
+  -- A column in the interior of the convex hull is in no star triangulation.
+  TC = transpose matrix {{2,2},{-2,2},{-2,-2},{2,-2},{1,0}}
+  assert(starTriangulations TC == {} and oneStarTriangulation TC === null)
+  assert good(oneStarTriangulation(TC, Fine => false), false)
+  -- The origin must be in the interior of the convex hull, and not a column.
+  assert try (starTriangulations transpose matrix {{1,0},{0,1},{1,1}}; false) else true
+  assert try (oneStarTriangulation transpose matrix {{1,0},{0,0},{0,1},{-1,-1}}; false) else true
 ///
 
 -*

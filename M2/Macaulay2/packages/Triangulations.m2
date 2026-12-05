@@ -893,17 +893,30 @@ delaunaySubdivision Matrix := A -> regularSubdivision(A, delaunayWeights A)
 sortTriangulation = method()
 sortTriangulation List := (T) -> sort for t in T list sort t
 
--- TODO: why codim2 and codim2s?
-codim2 = (tri) -> (
-    -- find all pairs whose intersection is all but one of the vertices.
-    n := #tri_0;
-    select(subsets(tri, 2), v -> length toList ((set (v#0)) * (set (v#1))) == n-1)
+-- wallsOf tri: the unions of two simplices of tri sharing a facet (sorted
+-- lists of d+1 indices, sorted).  Linear in #tri: each facet (a simplex minus
+-- one vertex) is recorded with its opposite vertex; a facet of two simplices
+-- gives a wall.  The simplices of tri must be sorted (as in max T).
+wallsOf = tri -> (
+    apex := new MutableHashTable;
+    for s in tri do for i from 0 to #s - 1 do (
+        f := drop(s, {i, i});
+        apex#f = if apex#?f then append(apex#f, s#i) else {s#i});
+    sort unique for f in keys apex list (
+        a := apex#f;
+        if #a == 2 then sort(f | a) else continue)
     )
 
-codim2s = (tri) -> (
-    n := #tri_0;
-    C2 := unique apply(subsets(tri, 2), v -> sort toList (set v#0 + set v#1));
-    select(C2, x -> #x == n+1)
+-- circuitOf(M, c): the kernel vector of the columns c of M (c: d+1 indices
+-- spanning a space of dimension d), as a list.  Cached in M.cache: the
+-- triangulations of a configuration share M, so a search computes each
+-- circuit once.
+circuitOf = (M, c) -> (
+    circuits := M.cache#"circuits" ??= new MutableHashTable;
+    circuits#c ??= (
+        Z := syz M_c;
+        assert(numcols Z == 1);
+        flatten entries Z)
     )
 
 flipCandidates = method()
@@ -931,9 +944,9 @@ flipCandidates Triangulation := T -> (
             if used#?v then continue;
             sort append(sigma, v)
             );
-    walls := unique join(codim2s tri, insertWalls);
+    walls := unique join(wallsOf tri, insertWalls);
     unique for c in walls list (
-        z := flatten entries syz M_c;
+        z := circuitOf(M, c);
         rsort {c_(positions(z, zi -> zi > 0)), c_(positions(z, zi -> zi < 0))}
         )
     )
@@ -986,10 +999,8 @@ computeWallCircuits = (M, tri) -> (
         sort append(sigma, v)
         );
     seen := new MutableHashTable;
-    for c in join(codim2s tri, insertWalls) list (
-        Z := syz M_c;
-        assert(numcols Z == 1);
-        z := flatten entries Z;
+    for c in join(wallsOf tri, insertWalls) list (
+        z := circuitOf(M, c);
         -- Restrict z to its support; that is the actual circuit.
         suppPos := positions(z, zi -> zi != 0);
         circuit := c_suppPos;

@@ -645,6 +645,11 @@ allTriangulations Matrix := List => opts -> A -> (
 --   RegularOnly => true, vector configuration: topcom enumerates all, then we
 --     keep the regular ones (topcom's search is unreliable on non-acyclic input).
 -- ConnectedToRegular => true / false overrides this (search / enumerate all).
+-- Limit => n: instead, a flip walk from oneTriangulation A, through the
+-- triangulations with the requested properties, stopping after n of them.
+-- If n is not reached, the walk found all of them if RegularOnly (the regular
+-- ones are connected by regular flips, the fine regular ones by fine regular
+-- flips), and otherwise all those connected to the start by such flips.
 -- mustHaveTriangulation(M, fine): the columns of M span, so they have a
 -- triangulation; if fine is true, true iff they must have a fine one (then also
 -- a fine regular one): no column is zero, and no two columns are positive
@@ -666,11 +671,17 @@ triangulations = method(Options => {
         Homogenize => true,
         Fine => false,
         RegularOnly => false,
-        ConnectedToRegular => null  -- null: chosen as above
+        ConnectedToRegular => null,  -- null: chosen as above
+        Limit => infinity
         })
 triangulations Matrix := List => opts -> A -> (
     M := if opts.Homogenize then augment A else A;
     if rank M < numRows M then return {};  -- the columns do not span: no triangulations
+    if opts.Limit =!= infinity then (
+        T0 := oneTriangulation(A, Homogenize => opts.Homogenize, Fine => opts.Fine);
+        if T0 === null or opts.Limit < 1 then return {};
+        keep := if opts.RegularOnly then T -> isRegularTriangulation T else T -> true;
+        return flipWalk(T0, opts.Fine, keep, opts.Limit));
     search := opts.ConnectedToRegular ?? (opts.RegularOnly and opts.Homogenize);
     topcomTestsRegularity := opts.RegularOnly and search;
     callTopcom := () -> topcomAllTriangulations(A,
@@ -788,11 +799,12 @@ oneTriangulation Matrix := Triangulation => opts -> A -> (
 simplicialFans = method(Options => {
         Fine => true,
         RegularOnly => true,
-        ConnectedToRegular => null
+        ConnectedToRegular => null,
+        Limit => infinity
         })
 simplicialFans Matrix := List => opts -> A ->
-    triangulations(A, Homogenize => false, Fine => opts.Fine,
-        RegularOnly => opts.RegularOnly, ConnectedToRegular => opts.ConnectedToRegular)
+    triangulations(A, Homogenize => false, Fine => opts.Fine, RegularOnly => opts.RegularOnly,
+        ConnectedToRegular => opts.ConnectedToRegular, Limit => opts.Limit)
 
 oneSimplicialFan = method(Options => {Fine => true, RegularOnly => true})
 oneSimplicialFan Matrix := Triangulation => opts -> A ->
@@ -815,11 +827,22 @@ starSetup = (A, fn) -> (
 -- Computed on the point set (topcom's regular search, if RegularOnly), keeping
 -- the triangulations in which every simplex contains the origin.  A column in
 -- the interior of the convex hull is in no star triangulation.
-starTriangulations = method(Options => {Fine => true, RegularOnly => true})
+-- Limit => n: instead, a flip walk among the star fans (those refining the face
+-- fan) from oneStarTriangulation A.  If RegularOnly, it finds all of them: in
+-- the secondary fan, the (fine) regular star ones are the chambers near the
+-- all-ones height, a connected (convex) region.
+starTriangulations = method(Options => {Fine => true, RegularOnly => true, Limit => infinity})
 starTriangulations Matrix := List => opts -> A -> (
     facets := starSetup(A, "starTriangulations");
     n := numColumns A;
     if opts.Fine and #unique flatten facets < n then return {};  -- an interior column
+    if opts.Limit =!= infinity then (
+        T0 := oneStarTriangulation(A, Fine => opts.Fine);
+        if T0 === null or opts.Limit < 1 then return {};
+        fs := facets/set;
+        isStarFan := T -> all(max T, t -> any(fs, f -> isSubset(t, f)));
+        keep := T -> isStarFan T and (not opts.RegularOnly or isRegularTriangulation T);
+        return flipWalk(T0, opts.Fine, keep, opts.Limit));
     A0 := A | matrix(ring A, toList(numRows A : {0}));  -- the origin is column n
     vecs := transpose entries A;
     for T in triangulations(A0, Fine => opts.Fine, RegularOnly => opts.RegularOnly) list (
@@ -1099,35 +1122,38 @@ generateTriangulations = method(Options => {
         Fine => true,
         Homogenize => null,  -- Matrix form: null means true; (A, tri): see triangulation
         Strategy => Engine})
-generateTriangulations Triangulation := opts -> T0 -> (
-    -- BFS over the bistellar-flip graph starting at T0.
-    -- 'seen' records every triangulation we have ever encountered, regardless of
-    -- whether it was kept; this prevents repeated isRegularTriangulation calls on
-    -- the same non-regular triangulation reached via different paths.
-    -- 'queue' is both the BFS frontier and the result-so-far: a MutableList
-    -- giving O(1) push (queue#(#queue) = x) and O(1) pop (advance nextIdx).
-    -- Fine controls whether support-changing flips are considered (see neighbors).
-    -- Strategy selects the regularity test (see isRegularTriangulation).
-    isReg := T -> isRegularTriangulation(T, Strategy => opts.Strategy);
+-- flipWalk(T0, fine, keep, limit): breadth-first search over the flip graph
+-- from T0, through the triangulations T with keep T (T0 is always kept); at
+-- most limit of them are returned.  fine: only support-preserving flips (see
+-- neighbors).  'seen' records every triangulation encountered, kept or not,
+-- so that keep (e.g. a regularity test) is called once per triangulation.
+-- 'queue' is both the frontier and the result so far.
+flipWalk = (T0, fine, keep, limit) -> (
     seen := new MutableHashTable;
     seen#T0 = true;
     queue := new MutableList from {T0};
     nextIdx := 0;
-    while nextIdx < #queue and #queue < opts.Limit do (
+    while nextIdx < #queue and #queue < limit do (
         cur := queue#nextIdx;
         nextIdx = nextIdx + 1;
-        for cT1 in neighbors(cur, Fine => opts.Fine) do (
-            if #queue >= opts.Limit then break;
+        for cT1 in neighbors(cur, Fine => fine) do (
+            if #queue >= limit then break;
             T1 := cT1#1;
             if seen#?T1 then continue;
             seen#T1 = true;
-            if opts.RegularOnly and not isReg T1 then continue;
+            if not keep T1 then continue;
             queue#(#queue) = T1;
             );
         if debugLevel > 0 then
             << "todo = " << (#queue - nextIdx) << " and #triang = " << #queue << endl;
         );
     toList queue
+    )
+
+generateTriangulations Triangulation := opts -> T0 -> (
+    keep := if opts.RegularOnly then T -> isRegularTriangulation(T, Strategy => opts.Strategy)
+            else T -> true;
+    flipWalk(T0, opts.Fine, keep, opts.Limit)
     )
 generateTriangulations Matrix := opts -> A -> (
     T := regularFineTriangulation(A, Homogenize => opts.Homogenize ?? true);
@@ -2262,6 +2288,7 @@ doc ///
     [triangulations, Fine]
     [triangulations, RegularOnly]
     [triangulations, ConnectedToRegular]
+    [triangulations, Limit]
   Headline
     all triangulations of a point set or vector configuration
   Usage
@@ -2284,6 +2311,9 @@ doc ///
       {\tt true} forces topcom's search from a regular triangulation, which
       finds only triangulations connected to it by flips; {\tt false} forces
       the enumeration of all triangulations
+    Limit => ZZ
+      if given, at most this many triangulations are returned, found by a
+      flip walk (see below)
   Outputs
     :List
       of @TO Triangulation@s: all triangulations of the columns of $A$ with
@@ -2300,6 +2330,21 @@ doc ///
       (and all fine regular) triangulations; for a vector configuration,
       topcom enumerates all triangulations and the regular ones are kept,
       using @TO isRegularTriangulation@.
+    Text
+      With {\tt Limit => n}, topcom is not used for the enumeration.
+      Instead, starting from @TO oneTriangulation@, a breadth-first search
+      through flips visits the triangulations with the requested properties
+      (as @TO generateTriangulations@ does), and stops after $n$ of them.
+      Which ones are returned depends on the starting triangulation.  If
+      fewer than $n$ are found, the answer is complete when
+      {\tt RegularOnly => true} (the regular triangulations are connected by
+      flips between regular ones, and the fine regular ones by flips between
+      fine regular ones); otherwise it consists of those connected to the
+      starting triangulation by flips (by support-preserving flips, if
+      {\tt Fine => true}).
+    Example
+      A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+      #triangulations(A, Fine => true, RegularOnly => true, Limit => 3)
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
       #triangulations A
@@ -2397,6 +2442,7 @@ doc ///
     [simplicialFans, Fine]
     [simplicialFans, RegularOnly]
     [simplicialFans, ConnectedToRegular]
+    [simplicialFans, Limit]
     oneSimplicialFan
     (oneSimplicialFan, Matrix)
     [oneSimplicialFan, Fine]
@@ -2417,6 +2463,9 @@ doc ///
       fan
     ConnectedToRegular => Boolean
       see @TO triangulations@
+    Limit => ZZ
+      if given, at most this many fans, found by a flip walk; see
+      @TO triangulations@
   Outputs
     :{List,Triangulation}
       {\tt simplicialFans}: all such fans, as @TO Triangulation@s of the
@@ -2449,6 +2498,7 @@ doc ///
     (starTriangulations, Matrix)
     [starTriangulations, Fine]
     [starTriangulations, RegularOnly]
+    [starTriangulations, Limit]
     oneStarTriangulation
     (oneStarTriangulation, Matrix)
     [oneStarTriangulation, Fine]
@@ -2467,6 +2517,10 @@ doc ///
     RegularOnly => Boolean
       if {\tt true} (the default), only regular triangulations;
       {\tt oneStarTriangulation} always returns a regular one
+    Limit => ZZ
+      if given, at most this many, found by a flip walk among the star
+      triangulations from {\tt oneStarTriangulation A}; with
+      {\tt RegularOnly => true} the walk reaches all of them
   Outputs
     :{List,Triangulation}
       {\tt starTriangulations}: all such triangulations, as fans on $A$
@@ -4833,6 +4887,33 @@ TEST /// -- simplicialFans, oneSimplicialFan, starTriangulations, oneStarTriangu
   -- The origin must be in the interior of the convex hull, and not a column.
   assert try (starTriangulations transpose matrix {{1,0},{0,1},{1,1}}; false) else true
   assert try (oneStarTriangulation transpose matrix {{1,0},{0,0},{0,1},{-1,-1}}; false) else true
+///
+
+-*
+restart
+needsPackage "Triangulations"
+*-
+TEST /// -- Limit: a flip walk instead of topcom's enumeration.
+  -- sameAsTopcom(f, X): with a large Limit, the walk gives the same answer as
+  -- without Limit, for each choice of Fine and RegularOnly.
+  sameAsTopcom = (f, X) -> all({false, true}, fine -> all({false, true}, reg -> (
+      walk := set((f(X, Fine => fine, RegularOnly => reg, Limit => 100000))/max);
+      walk === set((f(X, Fine => fine, RegularOnly => reg))/max))))
+  A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+  F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+  assert sameAsTopcom(triangulations, A)
+  assert sameAsTopcom(simplicialFans, F)
+  S8 = transpose matrix {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}}
+  assert sameAsTopcom(starTriangulations, S8)
+  -- A small Limit: that many, with the requested properties.
+  Ts = triangulations(A, Fine => true, RegularOnly => true, Limit => 4)
+  assert(#Ts == 4 and all(Ts, T -> isWellDefined T and isFine T and isRegularTriangulation T))
+  Ts = simplicialFans(F, Limit => 3)
+  assert(#Ts == 3 and all(Ts, T -> isWellDefined T and isFine T and isRegularTriangulation T))
+  Ts = starTriangulations(C, Limit => 5)
+  assert(#Ts == 5 and all(Ts, T -> refinesFaceFan T and isFine T and isRegularTriangulation T))
+  assert(triangulations(A, Limit => 0) == {})
 ///
 
 -*

@@ -1071,42 +1071,70 @@ flips Triangulation := List => opts -> T -> (
 
 bistellarFlip = method()
 
--- Perform the bistellar flip on `tri` determined by `affineCircuit`, where
--- `affineCircuit = {neg, pos}` is the signed partition of a circuit (typically
--- one returned by flipCandidates).  The two triangulations of the circuit are
+-- simplicesContaining tri: a hash table from each vertex to the list of the
+-- simplices of tri containing it (used to compute links quickly).
+simplicesContaining = tri -> (
+    P := partition(first, flatten for s in tri list for v in s list (v, s));
+    applyValues(P, L -> L/last)
+    )
+
+-- linkOf(tau, containing): the link of the face tau in the triangulation
+-- indexed by containing (see simplicesContaining): the sorted list of t - tau
+-- for the simplices t containing tau.  Same as link(tau, tri).
+linkOf = (tau, containing) -> (
+    if any(tau, v -> not containing#?v) then return {};
+    candidates := first sort apply(tau, v -> (#containing#v, containing#v));
+    sort for t in candidates#1 list (
+        if isSubset(tau, t) then sort toList(set t - set tau) else continue)
+    )
+
+-- flipSimplices(tri, containing, affineCircuit): the list of simplices of the
+-- bistellar flip of tri along affineCircuit = {neg, pos} (the signed parts of a
+-- circuit, e.g. from flipCandidates), not sorted; or null if tri cannot be
+-- flipped there.  The two triangulations of the circuit are
 -- T1 = {whole - {v} : v in neg} and T2 = {whole - {v} : v in pos}.  A flip is
--- legal iff exactly one of T1, T2 sits in `tri` with a common link L; in that
--- case we replace L*T_present with L*T_other.  Returns null if the candidate
--- is not flippable in `tri` (the simplices of one side are present but with
--- non-matching links, or neither side is fully present).
-bistellarFlip(List,List) := (tri, affineCircuit) -> (
+-- possible iff exactly one of them is in tri, with a common link L; then L*T1
+-- is replaced by L*T2 (or the other way).  containing: see simplicesContaining.
+flipSimplices = (tri, containing, affineCircuit) -> (
+    if any(affineCircuit, side -> #side == 0) then return null;  -- e.g. a totally cyclic circuit
     whole := sort unique flatten affineCircuit;
-    T1 := for v in affineCircuit#0 list sort toList (set whole - set {v});
-    T2 := for v in affineCircuit#1 list sort toList (set whole - set {v});
-    S1 := unique for tau in T1 list link(tau, tri);
-    S2 := unique for tau in T2 list link(tau, tri);
-    if #S1 > 1 or #S2 > 1 then return null;
+    T1 := for v in affineCircuit#0 list delete(v, whole);
+    T2 := for v in affineCircuit#1 list delete(v, whole);
+    S1 := unique for tau in T1 list linkOf(tau, containing);
+    S2 := unique for tau in T2 list linkOf(tau, containing);
+    if #S1 > 1 or #S2 > 1 then return null;  -- one side partly present
     S1 = first S1;
     S2 = first S2;
-    -- Both halves of the circuit cannot simultaneously be present in a
-    -- triangulation; if they were, the d+1 points of `whole` would be
-    -- triangulated two different ways at once.
+    if #S1 == 0 and #S2 == 0 then return null;  -- neither side present
+    -- Both sides cannot be present: the points of `whole` would then be
+    -- triangulated in two ways.
     assert(#S1 == 0 or #S2 == 0);
     if #S1 == 0 then (
         S1 = S2;
         (T1,T2) = (T2,T1);
         );
-    T := set tri;
     outgoing := set flatten for s in S1 list for tau in T1 list sort join(s,tau);
-    incoming := set flatten for s in S1 list for tau in T2 list sort join(s,tau);
-    sortTriangulation toList(T - outgoing + incoming)
+    incoming := flatten for s in S1 list for tau in T2 list sort join(s,tau);
+    select(tri, t -> not outgoing#?t) | incoming
     )
 
-bistellarFlip(Triangulation, List) := (T, affineCircuit) -> (
-    tri := bistellarFlip(max T, affineCircuit);
-    if tri === null then null else
-        newTriangulation(matrix T, vectors T, tri)
+-- bistellarFlip: see flipSimplices.  Returns null if the candidate is not
+-- flippable in tri (the simplices of one side are present but with different
+-- links, or neither side is present).
+bistellarFlip(List,List) := (tri, affineCircuit) -> (
+    tri' := flipSimplices(tri, simplicesContaining tri, affineCircuit);
+    if tri' === null then null else sortTriangulation tri'
     )
+
+-- flipTriangulation(T, containing, affineCircuit): bistellarFlip(T, ...), with
+-- the index containing = simplicesContaining max T computed by the caller.
+flipTriangulation = (T, containing, affineCircuit) -> (
+    tri := flipSimplices(max T, containing, affineCircuit);
+    if tri === null then null else newTriangulation(matrix T, vectors T, tri)
+    )
+
+bistellarFlip(Triangulation, List) := (T, affineCircuit) ->
+    flipTriangulation(T, simplicesContaining max T, affineCircuit)
 
 neighbors = method(Options => {Fine => true})
 neighbors Triangulation := List => opts -> T -> (
@@ -1121,8 +1149,9 @@ neighbors Triangulation := List => opts -> T -> (
         select(circuits0, z -> #z#0 > 1 and #z#1 > 1)
     else
         select(circuits0, z -> #z#0 >= 1 and #z#1 >= 1);
+    containing := simplicesContaining max T;
     for c in circuits list (
-        T1 := bistellarFlip(T, c);
+        T1 := flipTriangulation(T, containing, c);
         if T1 === null then continue else {c, T1}
         )
     )
@@ -5096,75 +5125,138 @@ restart
   needsPackage "ReflexivePolytopesDB"
   needsPackage "StringTorics"
 
-  -- this one takes too long.
-  --kreuzerSkarke(10, Limit => 20)
-  -- tope = KSEntry "4 9  M:25 9 N:15 7 H:10,22 [-24] id:10
-  --  1   0   2  -1   1   0  -2  -3  -1
-  --  0   1   3   0   2   1  -5  -6   0
-  --  0   0   4  -1   3   0  -4  -5  -1
-  --  0   0   0   0   0   2  -2  -2   2"
-
-  tope = KSEntry "4 15  M:32 15 N:12 11 H:7,25 [-36] id:7
-   1   0   0   1  -1   1  -2   0  -2   1  -1   2  -3   0  -1
-   0   1   0   1  -2   3  -3   2  -3   2  -1   3  -4   0   1
-   0   0   1   0  -1   0   0   0  -1   0   1   1  -2   2  -1
-   0   0   0   2  -2   3  -3   1  -3   3  -1   5  -5   1  -1"
+  tope = KSEntry "4 10  M:33 10 N:12 8 H:7,29 [-44] id:30
+   1   0   0   1  -1   1  -1  -1  -2   0
+   0   1   1   0  -2   0  -2   2  -1   1
+   0   0   2   0  -4   2  -2   2  -2   2
+   0   0   0   2  -2   2  -2   0  -2   2"
   Q = reflexive tope
   netList annotatedFaces Q
   A = transpose matrix rays Q
   A1 = A | transpose matrix{{0,0,0,0}}
-  Ts = elapsedTime allTriangulations(A, Homogenize => false); -- not good
-  t0 = regularFineTriangulation(A, Homogenize => false)
-  t1 = someTriangulation A
-  t2 = regularFineFanTriangulation A
-  regularFineTriangulation A -- need to add in origin?
+  t1 = oneTriangulation(A, Homogenize => true, Fine => true, RegularOnly => true);
+    assert isWellDefined t1
+    assert isFine t1
+    assert isRegularTriangulation t1
+  t2 = oneTriangulation(A, Homogenize => true, Fine => true, RegularOnly => false);
+    assert(t1 === t2) -- not necessary, but holds
+  t3 = oneTriangulation(A, Homogenize => true, Fine => false);
+    assert(isWellDefined t3)
+
+  t4 = oneStarTriangulation(A, Fine => true)
+    isRegularTriangulation t4
+
+  -- this should be all fan triangulations
+  T1 = elapsedTime triangulations(A, Homogenize => false, Fine => false, RegularOnly => false); -- 2.6 sec
+  assert(#T1 == 7943)
+  elapsedTime T1part = partition(isRegularTriangulation, T1); -- expensive still: 26.6 sec
+  T1reg = T1part#true;
+  T1irreg = T1part#false;
+  #T1reg == 5539
+  #T1irreg == 2404
+  elapsedTime T1regfine = partition(isFine, T1reg); -- short
+  T1rf = T1regfine#true;
+  #T1rf == 1496
+  T1rnf = T1regfine#false;
+  #T1rnf == 4043
+
+  elapsedTime T1frst = select(T1rf, refinesFaceFan); -- 7.0 sec
+  #T1frst == 188
+  
+  T2 = elapsedTime triangulations(A, Homogenize => false, Fine => false, RegularOnly => true); -- 49.9 sec
+  assert(#T2 == 5539)
+  assert(#T2 == #T1reg)
+  elapsedTime T3 = select(T2, refinesFaceFan); -- 21.3 sec
+  assert(#T3 == 435)
+
+  T4 = elapsedTime triangulations(A, Homogenize => false, Fine => true, RegularOnly => true); -- 6.4 sec
+  assert(#T4 === 1496)
+  elapsedTime T5 = select(T4, refinesFaceFan); -- 5.5 sec
+  assert(#T5 === 188)
+
+  T6 = elapsedTime triangulations(A, Homogenize => false, Fine => true, RegularOnly => false); -- 1.2 sec
+  assert(#T6 == 2776)
+  elapsedTime T6r = select(T6, isRegularTriangulation); -- 5.5 sec
+  assert(#T6r == 1496)
+  assert(T6r/max//sort === T1rf/max//sort)
+  elapsedTime T6frst = select(T6r, refinesFaceFan); -- 6.6 sec
+  assert(#T6frst === 188)
+  assert(T6frst/max//sort === T5/max//sort)
+
+  -- FRST's
+  elapsedTime T7 = starTriangulations(A); -- 7.2 sec
+  assert(#T7 == 188)
+  elapsedTime T8 = starTriangulations(A, Fine => false); -- 11.2 sec
+  #T8 == 435
+
+  -- FRVT's
+  elapsedTime T9 = simplicialFans A;-- 5.4 sec -- probably the exact computyation as T4.
+  #T9 == 1496
+  elapsedTime # select(T9, refinesFaceFan) -- 5.2 sec
+  assert(oo == 188)
+  
+  elapsedTime T10 = simplicialFans(A, Limit => 1500); -- 9.2 sec
+  #T10 == 1496
+
+  elapsedTime T11 = simplicialFans(A, Fine => false, Limit => 6000); -- 46.0 sec
+  #T11 == 5539
+  
+  elapsedTime T12 = starTriangulations(A, Limit => 200); -- 1.2 sec
+  #T12 == 188
+  T2/max//sort === T9/max//sort
+
+  elapsedTime t = first starTriangulations(A, Limit => 1);
+  t//max//sort === (oneStarTriangulation A)//max//sort -- these don't need to be the same.
 
   -- functions from StringTorics which call stuff here.
   s1 = triangulation(rays Q, findOneFRST Q)
   isWellDefined s1
-  elapsedTime S1 = findAllFRSTs Q; -- 246 sec, 1358 triangulations
+  elapsedTime S1 = findAllFRSTs Q; -- 7.1 sec
+  #S1 == 188
+
+  elapsedTime S2 = findAllFRVTs Q; -- 19.6 sec
+  #S2 == 1496 - 188
+
   elapsedTime for s in S1 list isWellDefined triangulation(rays Q, s) -- 16.6 sec
   -- problem: findAllSimplicialFans calls on NormalToricVarieties for isProjective, which is quite slow (but measure that).
-  elapsedTime S2 = findAllSimplicialFans(transpose matrix rays Q, RegularOnly => false); -- 2.8 sec
-  assert(#S2 === 11094) -- not sure if this is correct, but if it changes, we should know!
-  elapsedTime S2regtopcom = for s in S2 list elapsedTime if isRegularTriangulation triangulation(rays Q, s) then s else continue; -- about 5-10 times slower than the next line, probably
-  elapsedTime S2reg = for s in S2 list elapsedTime if isRegularTriangulation(triangulation(rays Q, s), Strategy => Engine) then s else continue; -- 93 sec
+  elapsedTime S3 = findAllSimplicialFans(transpose matrix rays Q, RegularOnly => false); --.7 sec
+  assert(#S3 === 2776) -- not sure if this is correct, but if it changes, we should know!
+  elapsedTime S3regtopcom = for s in S3 list elapsedTime if isRegularTriangulation triangulation(rays Q, s) then s else continue; -- about 5-10 times slower than the next line, probably
+
+
+  elapsedTime S3reg = for s in S3 list elapsedTime if isRegularTriangulation(triangulation(rays Q, s), Strategy => Engine) then s else continue; -- 93 sec
 
   elapsedTime S3 = findAllFRVTs Q;
   methods findAllFRVTs
   options findAllFRVTs
 
-  code 0
-  
+    "makeFine"
+    
+  -- do we need these? 
+  regularFineStarTriangulation A
+  regularFineFanTriangulation A
 
-  
-  XXX
-  
+    "triangulations",  
+    "flipGraph",
+    
+    "simplicialFans",
+    "starTriangulations",
 
-
-
-  X = makeCY Q;
-  s = triangulation(rays X, max X)
-  assert isWellDefined s
-  s == s1
-  s == t0
-  assert(t0 === t1)
-  assert(t2 === t1)
-  assert isWellDefined t0
-
-  elapsedTime T1s = generateTriangulations(A, Homogenize => false, Limit => 50000)
-  T2s = generateTriangulations(A1, Homogenize => true, Limit => 10000); 
-
-  -- Hmmm, let's take a smaller example.
-  
-  netList annotatedFaces Q
-  matrix tope
-  P = convexHull matrix tope
-  vertices P
-  P' = polar P
-  vertices P'
+    "oneTriangulation",
+    "oneStarTriangulation",    
+    "oneSimplicialFan",
 
 
+    
+    "allTriangulations",
+    "generateTriangulations",
+    "regularFineTriangulation", -- of a point set
+    "regularFineStarTriangulation", -- of a point set, with origin added
+    "regularFineFanTriangulation",-- of a vector configuration (non-acyclic, or acyclic).
+    "someTriangulation",
+    "fineStarTriangulation", -- don't really need this?
+
+  elapsedTime T1s = generateTriangulations(A, Homogenize => false, Limit => 50000); -- 9.8 sec
 ///
 
 end----------------------------------------------------

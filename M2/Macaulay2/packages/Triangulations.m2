@@ -281,13 +281,45 @@ triangulation(Matrix, List) := Triangulation => opts -> (A, tri) -> (
 -- the same configuration (e.g. all those found by one search).  For internal
 -- use: only the simplex sizes are checked (topcom output has been invalid; see
 -- topcomPlacing).  The simplices are sorted, and so is the list of them.
-newTriangulation = (M, vecs, tri) -> (
+newTriangulation = (M, vecs, tri) -> newTriangulationSorted(M, vecs, sortedList(tri/sort))
+
+-- sortedList L: sort L, a list of distinct elements, avoiding the slow case of
+-- sort.  In Macaulay2 1.26.11, sort is quadratic on lists that are already
+-- (nearly) sorted, or reversed: its quicksort always takes the first element
+-- as pivot, since randomint() always returns 0 (GitHub issue #4604; PR #4768
+-- fixes sort).  E.g. triangulation(A, max T) took 0.45 s for 1820 simplices,
+-- 0.013 s with the list shuffled.  So: a sorted L is returned as it is (one
+-- pass; worth keeping), and otherwise L is first shuffled by a fixed
+-- permutation, from a linear congruential generator of its own, so as not to
+-- change the state of random.  TODO: drop the shuffle once sort is fixed in a
+-- release (as StringTorics' faceDataSort does the same).
+sortedList = method()
+sortedList List := List => L -> (
+    n := #L;
+    if all(n - 1, i -> (L#i ? L#(i+1)) === symbol <) then return L;
+    if n < 100 then return sort L;
+    perm := new MutableList from toList(0 .. n-1);
+    x := 12345;
+    for i from 1 to n-1 do (
+        j := n - i;
+        x = (1103515245 * x + 12345) % 2147483648;
+        k := (x // 16) % (j + 1);
+        (perm#j, perm#k) = (perm#k, perm#j));
+    sort L_(toList perm)
+    )
+
+-- newTriangulationSorted(M, vecs, tri): the same, for a list tri of sorted
+-- simplices that is already sorted (not checked).  Sorting is slow on
+-- nearly sorted lists: in Macaulay2 1.26.11, sort is quadratic on them
+-- (GitHub issue #4604; PR #4768), and even when fixed, a flip changes only a
+-- few simplices, which flipTriangulation inserts in place instead.
+newTriangulationSorted = (M, vecs, tri) -> (
     if not all(tri, t -> #t == numRows M) then
         error "internal error: simplices of the wrong size";
     T := new Triangulation from {
         cache => new CacheTable,
         symbol vectors => vecs,
-        symbol max => tri/sort//sort
+        symbol max => tri
         };
     T.cache.matrix = M;
     T
@@ -977,7 +1009,7 @@ delaunaySubdivision Matrix := A -> regularSubdivision(A, delaunayWeights A)
 -- TODO: make an interface that yields the next triangulation when called? (matching python usage).
 --------------------------------------
 sortTriangulation = method()
-sortTriangulation List := (T) -> sort for t in T list sort t
+sortTriangulation List := (T) -> sortedList for t in T list sort t
 
 -- wallsOf tri: the unions of two simplices of tri sharing a facet (sorted
 -- lists of d+1 indices, sorted).  Linear in #tri: each facet (a simplex minus
@@ -1204,6 +1236,14 @@ linkOf = (tau, containing) -> (
 -- possible iff exactly one of them is in tri, with a common link L; then L*T1
 -- is replaced by L*T2 (or the other way).  containing: see simplicesContaining.
 flipSimplices = (tri, containing, affineCircuit) -> (
+    P := flipParts(tri, containing, affineCircuit);
+    if P === null then null else select(tri, t -> not P#0#?t) | P#1
+    )
+
+-- flipParts(tri, containing, affineCircuit): null, or the Sequence
+-- (outgoing, incoming) for flipSimplices: the Set of simplices of tri that the
+-- flip removes, and the List of (sorted) simplices that it adds.
+flipParts = (tri, containing, affineCircuit) -> (
     if any(affineCircuit, side -> #side == 0) then return null;  -- e.g. a totally cyclic circuit
     whole := sort unique flatten affineCircuit;
     T1 := for v in affineCircuit#0 list delete(v, whole);
@@ -1223,7 +1263,28 @@ flipSimplices = (tri, containing, affineCircuit) -> (
         );
     outgoing := set flatten for s in S1 list for tau in T1 list sort join(s,tau);
     incoming := flatten for s in S1 list for tau in T2 list sort join(s,tau);
-    select(tri, t -> not outgoing#?t) | incoming
+    (outgoing, incoming)
+    )
+
+-- insertSorted(L, N): the sorted list of the elements of L and N, for L sorted
+-- (and usually long) and N short: each element of N is put in place by binary
+-- search, so only about #N * log(#L) comparisons are made.
+insertSorted = method()
+insertSorted(List, List) := List => (L, N) -> (
+    N = sort N;
+    -- pos(x): the number of elements of L that are < x
+    pos := x -> (
+        lo := 0; hi := #L;
+        while lo < hi do (
+            mid := (lo + hi) // 2;
+            if (L#mid ? x) === symbol < then lo = mid + 1 else hi = mid);
+        lo);
+    ps := apply(N, pos);
+    starts := prepend(0, ps);
+    ends := append(ps, #L);
+    flatten for k from 0 to #N list (
+        piece := L_{starts#k .. ends#k - 1};
+        if k < #N then append(piece, N#k) else piece)
     )
 
 -- bistellarFlip: see flipSimplices.  Returns null if the candidate is not
@@ -1237,8 +1298,12 @@ bistellarFlip(List,List) := (tri, affineCircuit) -> (
 -- flipTriangulation(T, containing, affineCircuit): bistellarFlip(T, ...), with
 -- the index containing = simplicesContaining max T computed by the caller.
 flipTriangulation = (T, containing, affineCircuit) -> (
-    tri := flipSimplices(max T, containing, affineCircuit);
-    if tri === null then null else newTriangulation(matrix T, vectors T, tri)
+    P := flipParts(max T, containing, affineCircuit);
+    if P === null then return null;
+    (outgoing, incoming) := P;
+    -- max T is sorted, and removing simplices keeps it sorted
+    kept := select(max T, t -> not outgoing#?t);
+    newTriangulationSorted(matrix T, vectors T, insertSorted(kept, incoming))
     )
 
 bistellarFlip(Triangulation, List) := (T, affineCircuit) ->

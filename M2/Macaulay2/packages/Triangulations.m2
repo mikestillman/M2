@@ -535,7 +535,7 @@ regularFineTriangulation Matrix := Triangulation => opts -> (A) ->
     oneTriangulation(A, Homogenize => opts.Homogenize, Fine => true)
 
 -- makeFine T0: add each unused column, in column order, by a stellar
--- subdivision (pullVector).  These are exactly the support-increasing
+-- subdivision (pullVector; done by pullColumns).  These are exactly the support-increasing
 -- bistellar flips; they keep the triangulation regular.
 makeFine = method()
 makeFine Triangulation := Triangulation => T0 -> (
@@ -543,8 +543,8 @@ makeFine Triangulation := Triangulation => T0 -> (
     if not mustHaveTriangulation(M, true) then
         error "makeFine: no fine triangulation exists (a column is zero, or two columns are positive multiples)";
     tri := max T0;
-    for v in toList(0 .. numColumns M - 1) - set flatten tri do tri = pullVector(M, tri, v);
-    newTriangulation(M, vectors T0, tri)
+    unused := toList(0 .. numColumns M - 1) - set flatten tri;
+    newTriangulation(M, vectors T0, pullColumns(M, tri, unused))
     )
 
 -- regularFineTriangulation(Triangulation): walk to a fine + regular
@@ -744,6 +744,44 @@ pullVector = (M, tri, v) -> (
             if lam#k == 0 then continue;
             sort append(delete(s#k, s), v))
         )
+    )
+
+-- pullColumns(M, tri, vs): pull the unused columns vs into the triangulation
+-- tri, one after the other (the same as pullVector for each v in vs, in order),
+-- returning the list of simplices (not sorted).  Fast for many columns: for
+-- each column u still to be pulled, containing#u lists the pairs (s, lambda)
+-- of a current simplex s whose cone contains u and the coefficients lambda of
+-- M_u in the basis M_s.  Pulling v replaces only the simplices containing v,
+-- by new simplices covering exactly the same region; so a column u can lie in
+-- a new simplex only if it lay in a replaced one, and only those columns are
+-- tested again, against the new simplices only (one solve per new simplex).
+pullColumns = (M, tri, vs) -> (
+    MQ := promote(M, QQ);
+    current := new MutableHashTable from apply(tri, s -> s => true);
+    containing := new MutableHashTable from apply(vs, u -> u => {});
+    -- record(s, U): add s to containing#u for each u in U in the cone over s
+    record := (s, U) -> (
+        L := entries transpose solve(MQ_s, MQ_U);  -- L#k: coefficients of M_(U#k)
+        for k from 0 to #U - 1 do if all(L#k, x -> x >= 0) then
+            containing#(U#k) = append(containing#(U#k), (s, L#k)));
+    if #vs > 0 then scan(tri, s -> record(s, vs));
+    for i from 0 to #vs - 1 do (
+        v := vs#i;
+        C := containing#v;
+        if #C == 0 then error("pullColumns: column " | v | " lies in no simplex");
+        gone := set(C/first);
+        new' := flatten for sl in C list (
+            (s, lam) := sl;
+            for k from 0 to #s - 1 list (
+                if lam#k == 0 then continue;
+                sort append(delete(s#k, s), v)));
+        scan(keys gone, s -> remove(current, s));
+        scan(new', t -> current#t = true);
+        affected := select(drop(vs, i + 1), u -> any(containing#u, sl -> gone#?(first sl)));
+        scan(affected, u -> containing#u = select(containing#u, sl -> not gone#?(first sl)));
+        if #affected > 0 then scan(new', t -> record(t, affected));
+        );
+    keys current
     )
 
 -- topcomPlacing(A, h): topcom's placing triangulation of the columns of A
@@ -4932,6 +4970,20 @@ TEST /// -- constructors no longer use topcom's fine triangulation; makeFine.
   -- No fine triangulation: makeFine is an error.
   P = transpose matrix {{1,0},{2,0},{0,1},{-1,-1}}
   assert try (makeFine triangulation(P, {{0,2},{2,3},{0,3}}); false) else true
+  -- pullColumns (used by makeFine, fast for many columns) gives the same
+  -- triangulation as pulling the columns one at a time with pullVector.
+  debug Triangulations
+  samePulls = (M, tri) -> (
+      vs := toList(0 .. numColumns M - 1) - set flatten tri;
+      oneByOne := tri; scan(vs, v -> oneByOne = pullVector(M, oneByOne, v));
+      sortTriangulation pullColumns(M, tri, vs) === sortTriangulation oneByOne)
+  assert samePulls(augment sq, max T0)
+  setRandomSeed 5
+  for k to 5 do (
+      R := random(ZZ^3, ZZ^14, Height => 3);  -- small entries: points on common faces
+      h := even k;
+      T := oneTriangulation(R, Homogenize => h);
+      if T =!= null and mustHaveTriangulation(matrix T, true) then assert samePulls(matrix T, max T))
 ///
 
 -*

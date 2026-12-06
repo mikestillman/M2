@@ -1243,7 +1243,9 @@ flipSimplices = (tri, containing, affineCircuit) -> (
 -- flipParts(tri, containing, affineCircuit): null, or the Sequence
 -- (outgoing, incoming) for flipSimplices: the Set of simplices of tri that the
 -- flip removes, and the List of (sorted) simplices that it adds.
-flipParts = (tri, containing, affineCircuit) -> (
+-- containing: the HashTable simplicesContaining tri.
+flipParts = method()
+flipParts(List, HashTable, List) := Sequence => (tri, containing, affineCircuit) -> (
     if any(affineCircuit, side -> #side == 0) then return null;  -- e.g. a totally cyclic circuit
     whole := sort unique flatten affineCircuit;
     T1 := for v in affineCircuit#0 list delete(v, whole);
@@ -1296,8 +1298,11 @@ bistellarFlip(List,List) := (tri, affineCircuit) -> (
     )
 
 -- flipTriangulation(T, containing, affineCircuit): bistellarFlip(T, ...), with
--- the index containing = simplicesContaining max T computed by the caller.
-flipTriangulation = (T, containing, affineCircuit) -> (
+-- the index containing = simplicesContaining max T (a HashTable) computed by
+-- the caller.  Returns the flipped Triangulation, or null if T cannot be
+-- flipped along affineCircuit.
+flipTriangulation = method()
+flipTriangulation(Triangulation, HashTable, List) := Triangulation => (T, containing, affineCircuit) -> (
     P := flipParts(max T, containing, affineCircuit);
     if P === null then return null;
     (outgoing, incoming) := P;

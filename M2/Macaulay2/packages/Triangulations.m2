@@ -1124,23 +1124,26 @@ degreeMatrix Triangulation := Matrix => T -> degreeMatrix matrix T
 -- lineality space).  By default Q = degreeMatrix(matrix T) (rows are a
 -- basis of ker A); pass DegreeMatrix => myQ to use a different basis.
 -- Each wall-circuit row z (length N, in ker A) is expressed as z = z' * Q
--- with z' of length (N-d); the rows of M are these z' (integers when the rows
--- of Q are a basis of the lattice ker A, as for degreeMatrix; otherwise each
--- row is scaled by a positive integer, which does not change the cone).
+-- with z' of length (N-d) (unique, as the rows of Q are independent); the rows
+-- of M are these z' (integers when the rows of Q are a basis of the lattice
+-- ker A, as for degreeMatrix; otherwise each row is scaled by a positive
+-- integer, which does not change the cone).
 -- (A, tri) is regular iff this cone has nonempty interior, which can be
 -- tested with rawConeInteriorPoint(raw -M).
 
--- qCoordinates(M, Q): a matrix L with Q * L = 1, so z' = z * L for z in the
--- row space of Q.  Over ZZ if possible (M and Q over ZZ, and the rows of Q a
--- basis of the lattice ker M, e.g. Q = degreeMatrix M), otherwise over QQ.
--- Cached in M.cache, for each Q.
-qCoordinates = (M, Q) -> (
+-- qCoordinates(M, Q, B): a matrix L over QQ with Q * L = 1, so z' = z * L
+-- for z = z' * Q in the row space of Q (any such L gives the same z').  B is a
+-- list of columns of M forming a basis of its column space (e.g. a maximal
+-- simplex of a triangulation), and N the other columns; then the square
+-- submatrix Q_N is invertible, and L is Q_N^-1 on the rows N, 0 on the rows B.
+-- (Faster than id // Q over ZZ, a Groebner basis computation that does not
+-- finish for 400 x 400 matrices.)  Cached in M.cache, for each Q.
+qCoordinates = method()
+qCoordinates(Matrix, Matrix, List) := Matrix => (M, Q, B) -> (
     Ls := M.cache#"qCoordinates" ??= new MutableHashTable;
     Ls#Q ??= (
-        L := if ring M === ZZ and ring Q === ZZ then id_(target Q) // Q;
-        if L =!= null and Q * L == id_(target Q) then L else (
-            Qq := promote(Q, QQ);
-            transpose Qq * inverse(Qq * transpose Qq)))
+        N := toList(0 .. numcols M - 1) - set B;
+        (id_(QQ^(numcols M)))_N * inverse promote(Q_N, QQ))
     )
 
 secondaryCone = method(Options => {DegreeMatrix => null})
@@ -1149,14 +1152,14 @@ secondaryCone Triangulation := Matrix => opts -> T -> (
     Q := if opts.DegreeMatrix === null then degreeMatrix M else opts.DegreeMatrix;
     wcs := wallCircuits T;
     if #wcs == 0 then return map(ZZ^0, ZZ^(numrows Q), 0);
-    L := qCoordinates(M, Q);
-    R := ring L;
-    Z := map(R^(#wcs), R^(numcols M), wcs/last) * L;  -- one row z' per wall circuit
-    -- M over ZZ, but Q not a lattice basis: scale the rows to integers
-    if R === QQ and ring M === ZZ then matrix apply(entries Z, r -> (
+    L := qCoordinates(M, Q, first max T);
+    Z := map(QQ^(#wcs), QQ^(numcols M), wcs/last) * L;  -- one row z' per wall circuit
+    if ring M =!= ZZ then return Z;
+    -- M over ZZ: Z is integral if Q is a basis of the lattice ker M; if not,
+    -- scale each row to integers
+    try lift(Z, ZZ) else matrix apply(entries Z, r -> (
             d := lcm apply(r, denominator);
             apply(r, a -> lift(d * a, ZZ))))
-    else Z
     )
 secondaryCone(Matrix, List) := Matrix => opts -> (A, tri) -> secondaryCone(triangulation(A, tri), opts)
 
@@ -3063,10 +3066,12 @@ doc ///
       the secondary cone (and, in due course, the secondary fan).
     Text
       Each row of $M$ comes from one wall circuit $z$ of $T$ (see
-      @TO wallCircuits@): solving $z = z' Q$ over $\mathbb{Z}$ gives the
-      reduced inequality $z'$, and the rows of $M$ are these $z'$.  When
-      the user supplies their own {\tt DegreeMatrix}, each row of $M$ is
-      expressed in that basis instead.
+      @TO wallCircuits@): $z$ lies in the row space of $Q$, and the unique
+      $z'$ with $z = z' Q$ is the reduced inequality, since
+      $z \cdot w = z' \cdot (Q w)$.  The rows of $M$ are these $z'$.  They
+      are integers when the rows of $Q$ are a basis of the lattice of
+      relations (as for @TO degreeMatrix@); otherwise each row is scaled
+      by a positive integer, which does not change the cone.
     Text
       The triangulation is regular iff this cone has nonempty interior in
       $\mathbb{R}^{N-d}$, which can be tested with the engine LP

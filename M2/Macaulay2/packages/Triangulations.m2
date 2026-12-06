@@ -749,36 +749,44 @@ pullVector = (M, tri, v) -> (
 -- pullColumns(M, tri, vs): pull the unused columns vs into the triangulation
 -- tri, one after the other (the same as pullVector for each v in vs, in order),
 -- returning the list of simplices (not sorted).  Fast for many columns: for
--- each column u still to be pulled, containing#u lists the pairs (s, lambda)
--- of a current simplex s whose cone contains u and the coefficients lambda of
--- M_u in the basis M_s.  Pulling v replaces only the simplices containing v,
+-- each column u still to be pulled, containing#u#s is the coefficient list
+-- lambda of M_u in the basis M_s, for each current simplex s whose cone
+-- contains u; and inside#s is the set of columns still to be pulled that lie
+-- in the cone over s.  Pulling v replaces only the simplices containing v,
 -- by new simplices covering exactly the same region; so a column u can lie in
 -- a new simplex only if it lay in a replaced one, and only those columns are
 -- tested again, against the new simplices only (one solve per new simplex).
 pullColumns = (M, tri, vs) -> (
     MQ := promote(M, QQ);
     current := new MutableHashTable from apply(tri, s -> s => true);
-    containing := new MutableHashTable from apply(vs, u -> u => {});
-    -- record(s, U): add s to containing#u for each u in U in the cone over s
+    containing := new MutableHashTable from apply(vs, u -> u => new MutableHashTable);
+    inside := new MutableHashTable;
+    -- record(s, U): note each u in U that lies in the cone over s
     record := (s, U) -> (
         L := entries transpose solve(MQ_s, MQ_U);  -- L#k: coefficients of M_(U#k)
-        for k from 0 to #U - 1 do if all(L#k, x -> x >= 0) then
-            containing#(U#k) = append(containing#(U#k), (s, L#k)));
+        for k from 0 to #U - 1 do if all(L#k, x -> x >= 0) then (
+            containing#(U#k)#s = L#k;
+            (inside#s ??= new MutableHashTable)#(U#k) = true));
     if #vs > 0 then scan(tri, s -> record(s, vs));
-    for i from 0 to #vs - 1 do (
-        v := vs#i;
-        C := containing#v;
-        if #C == 0 then error("pullColumns: column " | v | " lies in no simplex");
-        gone := set(C/first);
+    for v in vs do (
+        C := pairs containing#v;  -- the pairs (s, lambda)
+        if #C == 0 then error("pullColumns: column " | toString v | " lies in no simplex");
+        remove(containing, v);
+        gone := C/first;
         new' := flatten for sl in C list (
             (s, lam) := sl;
             for k from 0 to #s - 1 list (
                 if lam#k == 0 then continue;
                 sort append(delete(s#k, s), v)));
-        scan(keys gone, s -> remove(current, s));
+        scan(gone, s -> remove(current, s));
         scan(new', t -> current#t = true);
-        affected := select(drop(vs, i + 1), u -> any(containing#u, sl -> gone#?(first sl)));
-        scan(affected, u -> containing#u = select(containing#u, sl -> not gone#?(first sl)));
+        -- the columns still to be pulled that lay in a removed simplex
+        affected := keys set flatten for s in gone list (
+            if not inside#?s then continue;
+            U := select(keys inside#s, u -> containing#?u);
+            remove(inside, s);
+            U);
+        scan(affected, u -> scan(gone, s -> remove(containing#u, s)));
         if #affected > 0 then scan(new', t -> record(t, affected));
         );
     keys current

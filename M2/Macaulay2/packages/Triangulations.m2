@@ -603,9 +603,10 @@ isStar(Matrix, List) := Boolean => (A, tri) -> isStar triangulation(A, tri)
 
 -- facetIndices M: for each facet of the convex hull of the columns of M, the
 -- list of column indices lying on it; and whether the origin is in the
--- interior of the convex hull.
+-- interior of the convex hull.  Cached in M.cache (the triangulations of a
+-- configuration share M).
 facetIndices = method()
-facetIndices Matrix := Sequence => M -> (
+facetIndices Matrix := Sequence => M -> M.cache#"facetIndices" ??= (
     aM := augment M;  -- the columns as points (x, 1)
     (ineqs, eqns) := fourierMotzkin aM;
     H := transpose(-ineqs);  -- each row h has h * aM >= 0, with 0 exactly on a facet
@@ -618,10 +619,11 @@ facetIndices Matrix := Sequence => M -> (
 -- vectors, i.e. T is the fan of a star triangulation of the vectors and 0.
 refinesFaceFan = method()
 refinesFaceFan Triangulation := Boolean => T -> (
-    (facets, originInside) := T.cache.facetIndices ??= facetIndices matrix T;
+    M := matrix T;
+    (facets, originInside) := facetIndices M;
     if not originInside then
         error "refinesFaceFan: expected the origin in the interior of the convex hull of the vectors";
-    fs := facets/set;
+    fs := M.cache#"facetSets" ??= facets/set;
     all(max T, t -> any(fs, f -> isSubset(t, f)))
     )
 
@@ -897,15 +899,18 @@ sortTriangulation List := (T) -> sort for t in T list sort t
 -- lists of d+1 indices, sorted).  Linear in #tri: each facet (a simplex minus
 -- one vertex) is recorded with its opposite vertex; a facet of two simplices
 -- gives a wall.  The simplices of tri must be sorted (as in max T).
-wallsOf = tri -> (
+-- wallsAndApexes tri: the same walls c, each paired with an apex a, i.e. a
+-- vertex with c - {a} a simplex of tri (a wall can occur with several apexes).
+wallsAndApexes = tri -> (
     apex := new MutableHashTable;
     for s in tri do for i from 0 to #s - 1 do (
         f := drop(s, {i, i});
         apex#f = if apex#?f then append(apex#f, s#i) else {s#i});
     sort unique for f in keys apex list (
         a := apex#f;
-        if #a == 2 then sort(f | a) else continue)
+        if #a == 2 then (sort(f | a), first a) else continue)
     )
+wallsOf = tri -> unique((wallsAndApexes tri)/first)
 
 -- circuitOf(M, c): the kernel vector of the columns c of M (c: d+1 indices
 -- spanning a space of dimension d), as a list.  Cached in M.cache: the
@@ -955,12 +960,11 @@ flipCandidates(Matrix, List) := (A, tri) -> flipCandidates triangulation(A, tri)
 -- For each distinct codim-2 circuit of `tri`, return a triple {inTri, notInTri, z}:
 --   inTri    : circuit-support indices i with z_i > 0.
 --   notInTri : circuit-support indices i with z_i < 0.
---   z        : integer kernel of length #(inTri | notInTri), indexed by
---              position in sort(inTri | notInTri).  Equivalently, z gives
+--   z        : the circuit, as an integer vector of length n = numcols A
+--              (zero outside the circuit support).  It gives
 --              the secondary-cone facet inequality
 --                sum_{i in inTri | notInTri} z_i * w_i  >=  0
---              for every w that induces `tri` (viewing z as a vector of
---              length n = numcols A, zero outside the circuit support).
+--              for every w that induces `tri`.
 --
 -- For a "balanced" circuit (z has both signs), inTri is exactly the half
 -- of the support whose corresponding simplices c\{v} appear in `tri`.  For a
@@ -976,46 +980,42 @@ flipCandidates(Matrix, List) := (A, tri) -> flipCandidates triangulation(A, tri)
 -- length n; we deduplicate so each distinct circuit appears once.
 computeWallCircuits = (M, tri) -> (
     n := numcols M;
-    triset := set (tri/sort);
-    -- True iff some c\{v} for v in S is in `tri`.
-    sideInTri := (S, c) -> any(S, v -> member(sort toList(set c - set {v}), triset));
     -- Insertion walls: each unused column v must be lifted strictly above the
     -- lower hull, i.e. above the simplex sigma of `tri` whose cell contains v.
     -- That is one extra facet inequality per unused column (the circuit of
     -- sigma cup {v}); the codim-2 walls alone only constrain used simplices.
     -- A fine triangulation has no unused columns, so this list is then empty.
-    MQ := promote(M, QQ);
+    -- v is in the cone over sigma iff the circuit z on c = sigma | {v} has
+    -- z_i * z_v <= 0 for all i (then v = sum_i (-z_i/z_v) M_i).
     used := set flatten tri;
     insertWalls := for v from 0 to n - 1 list (
         if used#?v then continue;
-        sigma := null;
-        for t in tri do (
-            lam := flatten entries solve(MQ_t, MQ_{v});
-            if all(lam, x -> x >= 0) then (sigma = t; break);
-            );
-        if sigma === null then
+        c := for sigma in tri do (
+            c' := sort append(sigma, v);
+            z := circuitOf(M, c');
+            p := position(c', i -> i == v);
+            if all(#c', k -> z#k * z#p <= 0 or k == p) then break c');
+        if c === null then
             error("wallCircuits: unused column " | toString v |
                 " lies in no simplex of the triangulation (not a valid triangulation)");
-        sort append(sigma, v)
+        (c, v)
         );
+    -- Each wall c comes with an apex a (c - {a} is a simplex of tri), and z_a
+    -- is not 0 (c - {a} is independent).  The side of the circuit containing
+    -- a is the side in tri: orient z so that z_a > 0.
     seen := new MutableHashTable;
-    for c in join(wallsOf tri, insertWalls) list (
+    for ca in join(wallsAndApexes tri, insertWalls) list (
+        (c, a) := ca;
         z := circuitOf(M, c);
-        -- Restrict z to its support; that is the actual circuit.
-        suppPos := positions(z, zi -> zi != 0);
-        circuit := c_suppPos;
-        zSupp := z_suppPos;
-        pos := circuit_(positions(zSupp, zi -> zi > 0));
-        neg := circuit_(positions(zSupp, zi -> zi < 0));
-        (inTri, notInTri, zSigned) := if sideInTri(pos, c) then (pos, neg, zSupp)
-                                       else (neg, pos, apply(zSupp, x -> -x));
+        if z#(position(c, i -> i == a)) < 0 then z = - z;
+        inTri := c_(positions(z, zi -> zi > 0));
+        notInTri := c_(positions(z, zi -> zi < 0));
         key := {inTri, notInTri};
         if seen#?key then continue;
         seen#key = true;
-        -- now we take zSigned, and put it into a list of length n
-        indicesInCircuit := sort flatten {inTri, notInTri};
-        cz := hashTable apply(#indicesInCircuit, k -> indicesInCircuit#k => zSigned#k);
-        {inTri, notInTri, for i from 0 to n-1 list (if cz#?i then cz#i else 0)}
+        row := new MutableList from (n : 0);
+        scan(#c, k -> row#(c#k) = z#k);
+        {inTri, notInTri, toList row}
         )
     )
 
@@ -1030,7 +1030,7 @@ wallCircuits(Matrix, List) := (A, tri) -> wallCircuits triangulation(A, tri)
 -- want a reduced basis (e.g., LLL) can compute it themselves and pass it
 -- via DegreeMatrix => myQ to secondaryCone.
 degreeMatrix = method()
-degreeMatrix Matrix := Matrix => A -> transpose syz A
+degreeMatrix Matrix := Matrix => A -> A.cache#"degreeMatrix" ??= transpose syz A
 degreeMatrix Triangulation := Matrix => T -> degreeMatrix matrix T
 
 -- Secondary cone of a triangulation, returned as an integer inequality
@@ -1040,18 +1040,39 @@ degreeMatrix Triangulation := Matrix => T -> degreeMatrix matrix T
 -- lineality space).  By default Q = degreeMatrix(matrix T) (rows are a
 -- basis of ker A); pass DegreeMatrix => myQ to use a different basis.
 -- Each wall-circuit row z (length N, in ker A) is expressed as z = z' * Q
--- with z' integer of length (N-d); the rows of M are these z'.
+-- with z' of length (N-d); the rows of M are these z' (integers when the rows
+-- of Q are a basis of the lattice ker A, as for degreeMatrix; otherwise each
+-- row is scaled by a positive integer, which does not change the cone).
 -- (A, tri) is regular iff this cone has nonempty interior, which can be
 -- tested with rawConeInteriorPoint(raw -M).
+
+-- qCoordinates(M, Q): a matrix L with Q * L = 1, so z' = z * L for z in the
+-- row space of Q.  Over ZZ if possible (M and Q over ZZ, and the rows of Q a
+-- basis of the lattice ker M, e.g. Q = degreeMatrix M), otherwise over QQ.
+-- Cached in M.cache, for each Q.
+qCoordinates = (M, Q) -> (
+    Ls := M.cache#"qCoordinates" ??= new MutableHashTable;
+    Ls#Q ??= (
+        L := if ring M === ZZ and ring Q === ZZ then id_(target Q) // Q;
+        if L =!= null and Q * L == id_(target Q) then L else (
+            Qq := promote(Q, QQ);
+            transpose Qq * inverse(Qq * transpose Qq)))
+    )
+
 secondaryCone = method(Options => {DegreeMatrix => null})
 secondaryCone Triangulation := Matrix => opts -> T -> (
     M := matrix T;
     Q := if opts.DegreeMatrix === null then degreeMatrix M else opts.DegreeMatrix;
     wcs := wallCircuits T;
     if #wcs == 0 then return map(ZZ^0, ZZ^(numrows Q), 0);
-    Z := matrix(wcs/last);   -- one row per wall circuit, of length n
-    -- express each row z as z' * Q:  z^T = Q^T * (z')^T
-    transpose ((transpose Z) // (transpose Q))
+    L := qCoordinates(M, Q);
+    R := ring L;
+    Z := map(R^(#wcs), R^(numcols M), wcs/last) * L;  -- one row z' per wall circuit
+    -- M over ZZ, but Q not a lattice basis: scale the rows to integers
+    if R === QQ and ring M === ZZ then matrix apply(entries Z, r -> (
+            d := lcm apply(r, denominator);
+            apply(r, a -> lift(d * a, ZZ))))
+    else Z
     )
 secondaryCone(Matrix, List) := Matrix => opts -> (A, tri) -> secondaryCone(triangulation(A, tri), opts)
 
@@ -4731,6 +4752,23 @@ TEST /// -- Strategy => Engine (coneInteriorLatticePoint) agrees with topcom.
   assert(regularTriangulationWeights(Tnr, Strategy => Topcom) === null)
 ///
 
+TEST /// -- Strategy => Engine agrees with topcom on triangulations that are not fine.
+  -- The "mother of all examples" plus an interior point: 56 triangulations,
+  -- 18 fine; the secondary cones of the others have an inequality for the
+  -- unused point.  46 are regular, 4 are neither fine nor regular.
+  A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2},{0,0}}
+  Ts = triangulations(A, Fine => false)
+  assert(#Ts == 56 and number(Ts, isFine) == 18)
+  regE = Ts/(T -> isRegularTriangulation(T, Strategy => Engine))
+  assert(regE == Ts/(T -> isRegularTriangulation(T, Strategy => Topcom)))
+  assert(number(regE, identity) == 46)
+  assert(number(#Ts, i -> not regE#i and not isFine Ts#i) == 4)
+  -- DegreeMatrix need not be a basis of the lattice of relations: 2Q gives the
+  -- same answers (this used to be wrong)
+  Q2 = 2 * degreeMatrix matrix first Ts
+  assert(regE == Ts/(T -> isRegularTriangulation(T, DegreeMatrix => Q2)))
+///
+
 -*
 restart
 needsPackage "Triangulations"
@@ -5149,7 +5187,7 @@ restart
   -- this should be all fan triangulations
   T1 = elapsedTime triangulations(A, Homogenize => false, Fine => false, RegularOnly => false); -- 2.6 sec
   assert(#T1 == 7943)
-  elapsedTime T1part = partition(isRegularTriangulation, T1); -- expensive still: 26.6 sec
+  elapsedTime T1part = partition(isRegularTriangulation, T1); -- expensive still: 26.6 sec, now 7.5 sec
   T1reg = T1part#true;
   T1irreg = T1part#false;
   #T1reg == 5539
@@ -5160,26 +5198,26 @@ restart
   T1rnf = T1regfine#false;
   #T1rnf == 4043
 
-  elapsedTime T1frst = select(T1rf, refinesFaceFan); -- 7.0 sec
+  elapsedTime T1frst = select(T1rf, refinesFaceFan); -- 7.0 sec, now .095 sec.
   #T1frst == 188
   
-  T2 = elapsedTime triangulations(A, Homogenize => false, Fine => false, RegularOnly => true); -- 49.9 sec
+  T2 = elapsedTime triangulations(A, Homogenize => false, Fine => false, RegularOnly => true); -- 49.9 sec, now 15.3 sec
   assert(#T2 == 5539)
   assert(#T2 == #T1reg)
-  elapsedTime T3 = select(T2, refinesFaceFan); -- 21.3 sec
+  elapsedTime T3 = select(T2, refinesFaceFan); -- 21.3 sec, now .18 sec
   assert(#T3 == 435)
 
-  T4 = elapsedTime triangulations(A, Homogenize => false, Fine => true, RegularOnly => true); -- 6.4 sec
+  T4 = elapsedTime triangulations(A, Homogenize => false, Fine => true, RegularOnly => true); -- 6.4 sec, now 3.6 sec
   assert(#T4 === 1496)
-  elapsedTime T5 = select(T4, refinesFaceFan); -- 5.5 sec
+  elapsedTime T5 = select(T4, refinesFaceFan); -- 5.5 sec, now .07 sec
   assert(#T5 === 188)
 
   T6 = elapsedTime triangulations(A, Homogenize => false, Fine => true, RegularOnly => false); -- 1.2 sec
   assert(#T6 == 2776)
-  elapsedTime T6r = select(T6, isRegularTriangulation); -- 5.5 sec
+  elapsedTime T6r = select(T6, isRegularTriangulation); -- 5.5 sec, now 2.6 sec
   assert(#T6r == 1496)
-  assert(T6r/max//sort === T1rf/max//sort)
-  elapsedTime T6frst = select(T6r, refinesFaceFan); -- 6.6 sec
+  assert(T6r/max//sort === T1rf/max//sort) -- why is this slow??
+  elapsedTime T6frst = select(T6r, refinesFaceFan); -- 6.6 sec, now .06
   assert(#T6frst === 188)
   assert(T6frst/max//sort === T5/max//sort)
 
@@ -5190,20 +5228,20 @@ restart
   #T8 == 435
 
   -- FRVT's
-  elapsedTime T9 = simplicialFans A;-- 5.4 sec -- probably the exact computyation as T4.
+  elapsedTime T9 = simplicialFans A;-- 5.4 sec -- probably the exact computyation as T4., now 3.6
   #T9 == 1496
-  elapsedTime # select(T9, refinesFaceFan) -- 5.2 sec
+  elapsedTime # select(T9, refinesFaceFan) -- 5.2 sec, now 0.08 sec
   assert(oo == 188)
   
-  elapsedTime T10 = simplicialFans(A, Limit => 1500); -- 9.2 sec
+  elapsedTime T10 = simplicialFans(A, Limit => 1500); -- 9.2 sec, now 7.8 sec
   #T10 == 1496
 
-  elapsedTime T11 = simplicialFans(A, Fine => false, Limit => 6000); -- 46.0 sec
+  elapsedTime T11 = simplicialFans(A, Fine => false, Limit => 6000); -- 46.0 sec, now 38.0 sec
   #T11 == 5539
   
   elapsedTime T12 = starTriangulations(A, Limit => 200); -- 1.2 sec
   #T12 == 188
-  T2/max//sort === T9/max//sort
+  T2/max//sort === T9/max//sort -- really slow... ?? THis is now messed up?
 
   elapsedTime t = first starTriangulations(A, Limit => 1);
   t//max//sort === (oneStarTriangulation A)//max//sort -- these don't need to be the same.
@@ -5217,14 +5255,14 @@ restart
   elapsedTime S2 = findAllFRVTs Q; -- 19.6 sec
   #S2 == 1496 - 188
 
-  elapsedTime for s in S1 list isWellDefined triangulation(rays Q, s) -- 16.6 sec
+  elapsedTime for s in S1 list isWellDefined triangulation(rays Q, s) -- 16.6 sec, now 2.9 sec
   -- problem: findAllSimplicialFans calls on NormalToricVarieties for isProjective, which is quite slow (but measure that).
   elapsedTime S3 = findAllSimplicialFans(transpose matrix rays Q, RegularOnly => false); --.7 sec
   assert(#S3 === 2776) -- not sure if this is correct, but if it changes, we should know!
   elapsedTime S3regtopcom = for s in S3 list elapsedTime if isRegularTriangulation triangulation(rays Q, s) then s else continue; -- about 5-10 times slower than the next line, probably
 
 
-  elapsedTime S3reg = for s in S3 list elapsedTime if isRegularTriangulation(triangulation(rays Q, s), Strategy => Engine) then s else continue; -- 93 sec
+  elapsedTime S3reg = for s in S3 list if isRegularTriangulation(triangulation(rays Q, s), Strategy => Engine) then s else continue; -- 93 sec, now 19.5 sec
 
   elapsedTime S3 = findAllFRVTs Q;
   methods findAllFRVTs

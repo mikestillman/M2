@@ -1244,21 +1244,25 @@ flipTriangulation = (T, containing, affineCircuit) -> (
 bistellarFlip(Triangulation, List) := (T, affineCircuit) ->
     flipTriangulation(T, simplicesContaining max T, affineCircuit)
 
+-- flipCircuits(T, fine): the candidate circuits {neg, pos} for flips of T
+-- (from flipCandidates).  fine = true: only circuits with both sides of size
+-- >= 2, so a flip preserves the support of T.  fine = false: size-1 sides are
+-- also allowed, which can drop a vertex from the support (or add one).
+flipCircuits = method()
+flipCircuits(Triangulation, Boolean) := List => (T, fine) -> (
+    cs := flipCandidates T;
+    if fine then select(cs, z -> #z#0 > 1 and #z#1 > 1)
+    else select(cs, z -> #z#0 >= 1 and #z#1 >= 1)
+    )
+
 neighbors = method(Options => {Fine => true})
 neighbors Triangulation := List => opts -> T -> (
     -- each element of the result is of the form:
     -- {circuit, triangulation}
-    -- With Fine => true (default), only circuits with both sides of size >= 2
-    -- are considered, so the support of the triangulation is preserved.
-    -- With Fine => false, size-1 sides are also allowed, which can drop a
-    -- vertex from the support (or, less commonly, add one).
-    circuits0 := flipCandidates T;
-    circuits := if opts.Fine then
-        select(circuits0, z -> #z#0 > 1 and #z#1 > 1)
-    else
-        select(circuits0, z -> #z#0 >= 1 and #z#1 >= 1);
+    -- With Fine => true (default), only flips preserving the support (see
+    -- flipCircuits).
     containing := simplicesContaining max T;
-    for c in circuits list (
+    for c in flipCircuits(T, opts.Fine) list (
         T1 := flipTriangulation(T, containing, c);
         if T1 === null then continue else {c, T1}
         )
@@ -1284,13 +1288,15 @@ flipWalk = (T0, fine, keep, limit) -> (
     while nextIdx < #queue and #queue < limit do (
         cur := queue#nextIdx;
         nextIdx = nextIdx + 1;
-        for cT1 in neighbors(cur, Fine => fine) do (
+        -- the flips of cur, made one at a time (not all at once, as neighbors
+        -- does), so that we stop as soon as we have limit triangulations
+        containing := simplicesContaining max cur;
+        for c in flipCircuits(cur, fine) do (
             if #queue >= limit then break;
-            T1 := cT1#1;
-            if seen#?T1 then continue;
+            T1 := flipTriangulation(cur, containing, c);
+            if T1 === null or seen#?T1 then continue;
             seen#T1 = true;
-            if not keep T1 then continue;
-            queue#(#queue) = T1;
+            if keep T1 then queue#(#queue) = T1;
             );
         if debugLevel > 0 then
             << "todo = " << (#queue - nextIdx) << " and #triang = " << #queue << endl;

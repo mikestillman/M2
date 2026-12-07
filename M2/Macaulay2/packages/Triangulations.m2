@@ -72,6 +72,9 @@ export {
     "oneSimplicialFan",
     "starTriangulations",
     "oneStarTriangulation",
+    "randomTriangulation",
+    "randomSimplicialFan",
+    "randomStarTriangulation",
     "generateTriangulations",
     "flipGraph",
     
@@ -84,7 +87,8 @@ export {
 
     "ConeIndex",
     "DegreeMatrix",
-    "Edges"
+    "Edges",
+    "Steps"
     }
 
 protect Cones
@@ -1372,6 +1376,72 @@ flipWalk = (T0, fine, keep, limit) -> (
             << "todo = " << (#queue - nextIdx) << " and #triang = " << #queue << endl;
         );
     toList queue
+    )
+
+
+-- randomWalk(T0, fine, keep, steps): a random walk on the flip graph from T0,
+-- through the triangulations T with keep T, for steps steps; returns where it
+-- ends.  Each step: pick one of the C(T) = #flipCircuits(T, fine) candidate
+-- circuits of the current T uniformly at random; if the flip T1 exists, keep T1
+-- holds, and a Metropolis test passes (accept with probability
+-- min(1, C(T)/C(T1))), move to T1; otherwise stay at T.  Then T -> T1 has
+-- probability min(1/C(T), 1/C(T1)), which is symmetric, so in the long run
+-- each triangulation reachable from T0 (through ones with keep) is equally
+-- likely.  Uses random, so setRandomSeed makes it reproducible.
+randomWalk = method()
+randomWalk(Triangulation, Boolean, Function, ZZ) := Triangulation => (T0, fine, keep, steps) -> (
+    cur := T0;
+    cs := flipCircuits(cur, fine);
+    containing := simplicesContaining max cur;
+    for i from 1 to steps do (
+        if #cs == 0 then break;
+        T1 := flipTriangulation(cur, containing, cs#(random(#cs)));
+        if T1 === null then continue;
+        cs1 := flipCircuits(T1, fine);
+        -- accept with probability min(1, #cs / #cs1)
+        if #cs1 > #cs and random(#cs1) >= #cs then continue;
+        if not keep T1 then continue;
+        cur = T1;
+        cs = cs1;
+        containing = simplicesContaining max cur;
+        );
+    cur
+    )
+
+randomTriangulation = method(Options => {
+        Steps => 100,
+        Fine => null,  -- null: false for a Matrix, isFine T0 for a Triangulation
+        RegularOnly => false,
+        Homogenize => true})
+randomTriangulation Triangulation := Triangulation => opts -> T0 -> (
+    fine := opts.Fine ?? isFine T0;
+    keep := if opts.RegularOnly then T -> isRegularTriangulation T else T -> true;
+    randomWalk(T0, fine, keep, opts.Steps)
+    )
+randomTriangulation Matrix := Triangulation => opts -> A -> (
+    fine := opts.Fine ?? false;
+    T0 := oneTriangulation(A, Homogenize => opts.Homogenize, Fine => fine);
+    if T0 === null then return null;
+    randomTriangulation(T0, Steps => opts.Steps, Fine => fine, RegularOnly => opts.RegularOnly)
+    )
+
+randomSimplicialFan = method(Options => {Steps => 100, Fine => true, RegularOnly => true})
+randomSimplicialFan Matrix := Triangulation => opts -> A -> (
+    T0 := oneSimplicialFan(A, Fine => opts.Fine);
+    if T0 === null then return null;
+    keep := if opts.RegularOnly then T -> isRegularTriangulation T else T -> true;
+    randomWalk(T0, opts.Fine, keep, opts.Steps)
+    )
+
+randomStarTriangulation = method(Options => {Steps => 100, Fine => true, RegularOnly => true})
+randomStarTriangulation Matrix := Triangulation => opts -> A -> (
+    facets := starSetup(A, "randomStarTriangulation");
+    T0 := oneStarTriangulation(A, Fine => opts.Fine);
+    if T0 === null then return null;
+    fs := facets/set;
+    isStarFan := T -> all(max T, t -> any(fs, f -> isSubset(t, f)));
+    keep := T -> isStarFan T and (not opts.RegularOnly or isRegularTriangulation T);
+    randomWalk(T0, opts.Fine, keep, opts.Steps)
     )
 
 generateTriangulations Triangulation := opts -> T0 -> (
@@ -2781,6 +2851,116 @@ doc ///
     simplicialFans
     triangulations
     regularFineFanTriangulation
+///
+
+doc ///
+  Key
+    randomTriangulation
+    (randomTriangulation, Triangulation)
+    (randomTriangulation, Matrix)
+    [randomTriangulation, Steps]
+    [randomTriangulation, Fine]
+    [randomTriangulation, RegularOnly]
+    [randomTriangulation, Homogenize]
+    randomSimplicialFan
+    (randomSimplicialFan, Matrix)
+    [randomSimplicialFan, Steps]
+    [randomSimplicialFan, Fine]
+    [randomSimplicialFan, RegularOnly]
+    randomStarTriangulation
+    (randomStarTriangulation, Matrix)
+    [randomStarTriangulation, Steps]
+    [randomStarTriangulation, Fine]
+    [randomStarTriangulation, RegularOnly]
+    Steps
+  Headline
+    a random triangulation, by a random walk of flips
+  Usage
+    randomTriangulation T0
+    randomTriangulation A
+    randomSimplicialFan A
+    randomStarTriangulation A
+  Inputs
+    T0:Triangulation
+      where the walk starts
+    A:Matrix
+      the walk starts at @TO oneTriangulation@ {\tt A},
+      @TO oneSimplicialFan@ {\tt A}, or @TO oneStarTriangulation@ {\tt A}
+      (with the same {\tt Fine} and {\tt Homogenize})
+    Steps => ZZ
+      the number of steps of the walk (default 100), including the steps
+      where it stays where it is
+    Fine => Boolean
+      if {\tt true}, only flips that keep every column used.  Defaults:
+      {\tt isFine T0} for {\tt randomTriangulation T0}, {\tt false} for
+      {\tt randomTriangulation A}, {\tt true} for {\tt randomSimplicialFan}
+      and {\tt randomStarTriangulation}
+    RegularOnly => Boolean
+      if {\tt true}, the walk stays among regular triangulations.  Default
+      {\tt false} for {\tt randomTriangulation}, {\tt true} for the other two
+    Homogenize => Boolean
+      for {\tt randomTriangulation A}: whether the columns of $A$ are points
+      (the default) or vectors; see @TO triangulation@
+  Outputs
+    :Triangulation
+      where the walk ends, or @TO null@ if there is no starting
+      triangulation (as for the {\tt one*} functions)
+  Description
+    Text
+      At each step, one of the candidate circuits of the current
+      triangulation $T$ (see @TO flipCandidates@) is chosen uniformly at
+      random.  The walk moves to the triangulation $T_1$ obtained by
+      flipping along it if the flip exists, if $T_1$ has the required
+      properties (fine, regular, star), and if a Metropolis test passes;
+      otherwise it stays at $T$.
+    Text
+      The Metropolis test (explained at the end) makes the walk sample
+      uniformly: after many steps, every triangulation it can reach is
+      (nearly) equally likely.  It can reach every triangulation with the
+      required properties that is connected to the start by flips through
+      such triangulations; with {\tt RegularOnly => true} that is all of
+      them.  How many steps
+      are needed for the result to be nearly uniform depends on the
+      configuration: for large ones, far more than the default.
+    Text
+      The choices use @TO random@, so @TO setRandomSeed@ makes the result
+      reproducible.
+    Example
+      setRandomSeed 1;
+      A = transpose matrix {{0,0},{1,0},{0,1},{2,0},{0,2},{1,1},{2,1},{1,2}}
+      T = randomTriangulation(A, Fine => true)
+      T' = randomTriangulation(T, Steps => 20)
+      isFine T'
+    Text
+      For star triangulations and fans, here of the vertices of a cube
+      (which has 46 fine regular star triangulations):
+    Example
+      C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+      S = randomStarTriangulation C
+      refinesFaceFan S and isRegularTriangulation S
+      #unique apply(50, i -> max randomStarTriangulation(C, Steps => 30))
+      randomSimplicialFan C
+    Text
+      The Metropolis test corrects a bias.  Let $C(T)$ be the number of
+      candidate circuits of $T$.  Without the test, the walk would move from
+      $T$ to $T_1$ with probability $1/C(T)$, and from $T_1$ back to $T$ with
+      probability $1/C(T_1)$; in the long run it would then visit each
+      triangulation in proportion to $C(T)$, favoring those with many
+      candidate circuits.  The test accepts the move with probability
+      $\min(1, C(T)/C(T_1))$ (always if $C(T_1) \le C(T)$), so that both
+      directions have the same probability $\min(1/C(T), 1/C(T_1))$.  Then
+      after many steps every triangulation the walk can reach is (nearly)
+      equally likely.
+  Caveat
+    The walk does not check the start: {\tt randomTriangulation(T0,
+    RegularOnly => true)} stays at a non-regular {\tt T0} until it moves to
+    a regular triangulation.
+  SeeAlso
+    triangulations
+    oneTriangulation
+    starTriangulations
+    simplicialFans
+    neighbors
 ///
 
 doc ///
@@ -4948,6 +5128,44 @@ TEST /// -- Strategy => Engine agrees with topcom on triangulations that are not
       w := transpose matrix {regularTriangulationWeights Ts#i};
       assert(M * w == 0);
       assert all(flatten entries (secondaryCone Ts#i * (Q * w)), x -> x > 0))
+///
+
+TEST /// -- randomTriangulation: the walk is (nearly) uniform, and respects Fine, RegularOnly, star.
+  setRandomSeed 1
+  -- the 18 triangulations of the "mother of all examples"; the number C(T)
+  -- of candidate circuits varies from 3 to 9, so without the Metropolis test
+  -- the walk would visit some triangulations 3 times as often as others
+  A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+  allA = triangulations A
+  assert(#allA == 18)
+  counts = new MutableHashTable
+  T = first allA
+  for i from 1 to 9000 do (
+      T = randomTriangulation(T, Steps => 1, Fine => false);
+      counts#(max T) = (if counts#?(max T) then counts#(max T) else 0) + 1)
+  vals = apply(allA, T -> if counts#?(max T) then counts#(max T) else 0)
+  assert(#keys counts == 18)
+  assert(min vals > 0.7 * 9000/18 and max vals < 1.3 * 9000/18)
+  -- RegularOnly, Fine
+  T = randomTriangulation(A, RegularOnly => true, Steps => 200)
+  assert(isWellDefined T and isRegularTriangulation T)
+  A2 = transpose matrix {{0,0},{1,0},{0,1},{2,0},{0,2},{1,1},{2,1},{1,2}}
+  T = randomTriangulation(A2, Fine => true, Steps => 200)
+  assert(isWellDefined T and isFine T)
+  -- reproducible
+  setRandomSeed 7; a = randomTriangulation(A2, Steps => 30)
+  setRandomSeed 7; b = randomTriangulation(A2, Steps => 30)
+  assert(max a == max b)
+  -- fans and star triangulations: the vertices of a cube (46 fine regular
+  -- star triangulations, which are also its fine regular fans)
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+  Ss = apply(40, i -> randomStarTriangulation(C, Steps => 30))
+  assert all(Ss, S -> isWellDefined S and isFine S and refinesFaceFan S and isRegularTriangulation S)
+  assert(#unique(Ss/max) > 15)
+  Fs = apply(10, i -> randomSimplicialFan(C, Steps => 30))
+  assert all(Fs, F -> isWellDefined F and isFine F and isRegularTriangulation F)
+  -- no fine star triangulation: the column (1,0) is inside the convex hull
+  assert(randomStarTriangulation(transpose matrix {{2,0},{0,2},{-2,-2},{1,0}}) === null)
 ///
 
 -*

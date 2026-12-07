@@ -946,19 +946,22 @@ starSetup = (A, fn) -> (
 
 -- starTriangulations A: the (fine, regular, by default) star triangulations of
 -- the point set A + origin, returned as fans on A (the origin is dropped).
--- Computed on the point set (topcom's regular search, if RegularOnly), keeping
--- the triangulations in which every simplex contains the origin.  A column in
--- the interior of the convex hull is in no star triangulation.
--- Limit => n: instead, a flip walk among the star fans (those refining the face
--- fan) from oneStarTriangulation A.  If RegularOnly, it finds all of them: in
--- the secondary fan, the (fine) regular star ones are the chambers near the
--- all-ones height, a connected (convex) region.
+-- A column in the interior of the convex hull is in no star triangulation.
+-- RegularOnly, or a finite Limit: a flip walk among the star fans (those
+-- refining the face fan) from oneStarTriangulation A, at most Limit of them.
+-- If RegularOnly, it finds all of them: in the secondary fan, the (fine)
+-- regular star ones are the chambers near the all-ones height, a connected
+-- (convex) region.  This is much faster than topcom when the star
+-- triangulations are a small part of all of them (at h11 = 6: 1 s instead of
+-- 20 s, for 206 of the 17129 fine regular triangulations).
+-- Otherwise: all triangulations of the point set (topcom), keeping those in
+-- which every simplex contains the origin.
 starTriangulations = method(Options => {Fine => true, RegularOnly => true, Limit => infinity})
 starTriangulations Matrix := List => opts -> A -> (
     facets := starSetup(A, "starTriangulations");
     n := numColumns A;
     if opts.Fine and #unique flatten facets < n then return {};  -- an interior column
-    if opts.Limit =!= infinity then (
+    if opts.RegularOnly or opts.Limit =!= infinity then (
         T0 := oneStarTriangulation(A, Fine => opts.Fine);
         if T0 === null or opts.Limit < 1 then return {};
         fs := facets/set;
@@ -2809,9 +2812,7 @@ doc ///
       if {\tt true} (the default), only regular triangulations;
       {\tt oneStarTriangulation} always returns a regular one
     Limit => ZZ
-      if given, at most this many, found by a flip walk among the star
-      triangulations from {\tt oneStarTriangulation A}; with
-      {\tt RegularOnly => true} the walk reaches all of them
+      if given, at most this many
   Outputs
     :{List,Triangulation}
       {\tt starTriangulations}: all such triangulations, as fans on $A$
@@ -2828,8 +2829,19 @@ doc ///
       of a reflexive polytope, the fine regular star triangulations are the
       FRSTs.
     Text
-      {\tt starTriangulations} triangulates the point set $A \cup \{0\}$
-      (see @TO triangulations@) and keeps the star triangulations.
+      With {\tt RegularOnly => true} (the default), or if {\tt Limit} is
+      given, {\tt starTriangulations} walks from
+      {\tt oneStarTriangulation A} along flips (see @TO neighbors@), keeping
+      only the star triangulations with the required properties.  The
+      regular star triangulations are connected by flips through regular
+      star triangulations, so without a {\tt Limit} the walk finds all of
+      them.  (Non-regular ones need not be connected to the start in this
+      way, so with {\tt RegularOnly => false} and a {\tt Limit} the walk
+      may miss some.)  With {\tt RegularOnly => false} and no {\tt Limit}, it
+      triangulates the point set $A \cup \{0\}$ (see @TO triangulations@)
+      and keeps the star triangulations; this can take much longer, since
+      the star triangulations are often a small part of all triangulations.
+    Text
       {\tt oneStarTriangulation} takes the cones over the boundary simplices
       of a regular fine triangulation of the points $A$
       (@TO oneTriangulation@); this fan is regular.
@@ -5367,6 +5379,19 @@ TEST /// -- simplicialFans, oneSimplicialFan, starTriangulations, oneStarTriangu
   assert all(stars, T -> refinesFaceFan T and isRegularTriangulation T and isFine T)
   T = oneStarTriangulation C
   assert(good(T, true) and refinesFaceFan T)
+  -- With RegularOnly (the default), starTriangulations is a flip walk.
+  -- Compare with topcom's regular triangulations of A + origin that are star.
+  starViaTopcom = (A, fine) -> (
+      n := numColumns A;
+      A0 := A | matrix(ring A, toList(numRows A : {0}));
+      set for T in triangulations(A0, Fine => fine, RegularOnly => true) list (
+          if all(max T, s -> member(n, s)) then sort apply(max T, s -> delete(n, s)) else continue))
+  sameAsTopcom = (A, fine) -> set((starTriangulations(A, Fine => fine))/max) === starViaTopcom(A, fine)
+  assert(sameAsTopcom(C, true) and sameAsTopcom(C, false))
+  -- The 8 vertices of a reflexive 4-polytope (the first one at h11 = 6 in the
+  -- Kreuzer-Skarke list; it has more lattice points): 22 fine ones.
+  P = transpose matrix {{-1,-1,0,0},{-1,-1,1,0},{-1,1,-1,-1},{-1,1,-1,0},{0,-1,0,0},{1,-1,0,1},{1,0,1,1},{1,1,0,-1}}
+  assert(#starTriangulations P == 22 and sameAsTopcom(P, true) and sameAsTopcom(P, false))
   -- The boundary of the 3 x 3 square: 16 star triangulations, 1 of them fine.
   S8 = transpose matrix {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}}
   assert(#starTriangulations(S8, Fine => false, RegularOnly => false) == 16)

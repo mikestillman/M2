@@ -225,6 +225,35 @@ coneInteriorLatticePoint Matrix := List => A -> (
         );
     if result === null then {null, resp} else result
     )
+
+-- coneInteriorLatticePoints(A, rowLists): coneInteriorLatticePoint(A^S) for
+-- each list S of row numbers in rowLists (a List of the answers).  The
+-- certificates {false, y} are shared: if y >= 0, y A^C = 0 with support C,
+-- then A^S x < 0 has no solution whenever C is a subset of S, and no linear
+-- program is needed (for the triangulations of one configuration, most
+-- non-regular ones are settled this way).  The y returned for S is indexed
+-- like S, as for coneInteriorLatticePoint(A^S).
+coneInteriorLatticePoints = method()
+coneInteriorLatticePoints(Matrix, List) := List => (A, rowLists) -> (
+    certs := new MutableHashTable;  -- i => list of (C, yC), with i = max C
+    for S in rowLists list (
+        inS := set S;
+        known := for i in S do (
+            if certs#?i then (
+                c := for cy in certs#i do if isSubset(cy#0, inS) then break cy;
+                if c =!= null then break c));
+        if known =!= null then (
+            yC := hashTable apply(#(known#0), k -> known#0#k => known#1#k);
+            {false, apply(S, i -> yC#i ?? 0)})
+        else (
+            r := coneInteriorLatticePoint A^S;
+            if r#0 === false then (
+                pos := positions(r#1, y -> y > 0);
+                C := S_pos;
+                m := max C;
+                certs#m = append(certs#m ?? {}, (C, (r#1)_pos)));
+            r))
+    )
 -- end of coneInteriorLatticePoint code --------------------------------
 
 -- Where to put this? This is really the homogenize...
@@ -786,7 +815,7 @@ triangulations Matrix := List => opts -> A -> (
         );
     vecs := transpose entries M;
     Ts := for t in tris list newTriangulation(M, vecs, t);
-    if opts.RegularOnly and not topcomTestsRegularity then select(Ts, T -> isRegularTriangulation T)
+    if opts.RegularOnly and not topcomTestsRegularity then Ts_(positions(regularities Ts, identity))
     else Ts
     )
 
@@ -1082,6 +1111,31 @@ flipCandidates Triangulation := T -> (
     )
 flipCandidates(Matrix, List) := (A, tri) -> flipCandidates triangulation(A, tri)
 
+-- insertionWalls(M, tri): the pairs (c, v), one for each column v not used by
+-- tri, where c = sigma | {v} (sorted) for a simplex sigma of tri whose cone
+-- contains v.  Each unused column v must be lifted strictly above the lower
+-- hull, i.e. above sigma: one extra facet inequality per unused column (the
+-- circuit of c, oriented positive on v); the walls between simplices only
+-- constrain used columns.  Empty for a fine triangulation.  v is in the cone
+-- over sigma iff the circuit z on c has z_i * z_v <= 0 for all i (then
+-- v = sum_i (-z_i/z_v) M_i).
+insertionWalls = method()
+insertionWalls(Matrix, List) := List => (M, tri) -> (
+    used := set flatten tri;
+    for v from 0 to numcols M - 1 list (
+        if used#?v then continue;
+        c := for sigma in tri do (
+            c' := sort append(sigma, v);
+            z := circuitOf(M, c');
+            p := position(c', i -> i == v);
+            if all(#c', k -> z#k * z#p <= 0 or k == p) then break c');
+        if c === null then
+            error("wallCircuits: unused column " | toString v |
+                " lies in no simplex of the triangulation (not a valid triangulation)");
+        (c, v)
+        )
+    )
+
 -- For each distinct codim-2 circuit of `tri`, return a triple {inTri, notInTri, z}:
 --   inTri    : circuit-support indices i with z_i > 0.
 --   notInTri : circuit-support indices i with z_i < 0.
@@ -1105,26 +1159,7 @@ flipCandidates(Matrix, List) := (A, tri) -> flipCandidates triangulation(A, tri)
 -- length n; we deduplicate so each distinct circuit appears once.
 computeWallCircuits = (M, tri) -> (
     n := numcols M;
-    -- Insertion walls: each unused column v must be lifted strictly above the
-    -- lower hull, i.e. above the simplex sigma of `tri` whose cell contains v.
-    -- That is one extra facet inequality per unused column (the circuit of
-    -- sigma cup {v}); the codim-2 walls alone only constrain used simplices.
-    -- A fine triangulation has no unused columns, so this list is then empty.
-    -- v is in the cone over sigma iff the circuit z on c = sigma | {v} has
-    -- z_i * z_v <= 0 for all i (then v = sum_i (-z_i/z_v) M_i).
-    used := set flatten tri;
-    insertWalls := for v from 0 to n - 1 list (
-        if used#?v then continue;
-        c := for sigma in tri do (
-            c' := sort append(sigma, v);
-            z := circuitOf(M, c');
-            p := position(c', i -> i == v);
-            if all(#c', k -> z#k * z#p <= 0 or k == p) then break c');
-        if c === null then
-            error("wallCircuits: unused column " | toString v |
-                " lies in no simplex of the triangulation (not a valid triangulation)");
-        (c, v)
-        );
+    insertWalls := insertionWalls(M, tri);
     -- Each wall c comes with an apex a (c - {a} is a simplex of tri), and z_a
     -- is not 0 (c - {a} is independent).  The side of the circuit containing
     -- a is the side in tri: orient z so that z_a > 0.
@@ -1147,6 +1182,59 @@ computeWallCircuits = (M, tri) -> (
 wallCircuits = method()
 wallCircuits Triangulation := T -> T.cache.wallCircuits ??= computeWallCircuits(matrix T, max T)
 wallCircuits(Matrix, List) := (A, tri) -> wallCircuits triangulation(A, tri)
+
+-- wallRows(M, tris): the wall inequalities of many triangulations tris (lists
+-- of sorted simplices) of the columns of M, sharing one table of rows.
+-- Returns (G, rowLists): G is an integer matrix, with one row for each
+-- distinct oriented circuit occurring as a wall (or insertion wall, see
+-- insertionWalls) of some triangulation, restricted to the columns N0 not in
+-- a fixed basis B0 (the first simplex of the first triangulation); rowLists#i
+-- is the list of rows of G for tris#i.  Then tris#i is regular iff
+-- G^(rowLists#i) t > 0 has a solution: any height vector is congruent, modulo
+-- the row space of M, to one that vanishes on B0, and z . w = z_N0 . w_N0 for
+-- such w and every circuit z (as for wallMatrixN, but with B0 fixed, so that
+-- the rows are shared).  The rows are the same as those of wallCircuits: a
+-- wall c with apex a gives the circuit of c, oriented positive on a.
+wallRows = method()
+wallRows(Matrix, List) := Sequence => (M, tris) -> (
+    n := numcols M;
+    N0 := if #tris == 0 then {} else toList(0 .. n - 1) - set first first tris;
+    rowOf := new MutableHashTable;   -- {inTri, notInTri} => row number
+    rowOfWall := new MutableHashTable;  -- (c, a) => row number
+    rows := new MutableList;
+    rowNumber := (c, a) -> rowOfWall#(c, a) ??= (
+        z := circuitOf(M, c);
+        if z#(position(c, i -> i == a)) < 0 then z = - z;
+        key := {c_(positions(z, zi -> zi > 0)), c_(positions(z, zi -> zi < 0))};
+        rowOf#key ??= (
+            r := new MutableList from (n : 0);
+            scan(#c, k -> r#(c#k) = z#k);
+            rN := (toList r)_N0;
+            d := lcm apply(rN, x -> denominator(x * 1_QQ));
+            rows#(#rows) = apply(rN, x -> lift(d * x * 1_QQ, ZZ));
+            #rows - 1));
+    rowLists := for tri in tris list
+        unique for ca in join(wallsAndApexes tri, insertionWalls(M, tri)) list rowNumber ca;
+    G := if #rows == 0 then map(ZZ^0, ZZ^(#N0), 0) else matrix toList rows;
+    (G, rowLists))
+
+-- regularities Ts: isRegularTriangulation for each of the triangulations Ts
+-- (a list of Booleans), for triangulations of one configuration: the walls
+-- are shared (wallRows), and so are the certificates of non-regularity
+-- (coneInteriorLatticePoints).  Much faster than testing them one at a time
+-- (h11 = 6, 5196 fine fans: 1.7 s instead of 4 s).
+regularities = method()
+regularities List := List => Ts -> (
+    if #Ts == 0 then return {};
+    (G, rowLists) := wallRows(matrix first Ts, Ts/max);
+    rs := coneInteriorLatticePoints(- G, rowLists);
+    for i from 0 to #Ts - 1 list (
+        r := rs#i;
+        if r#0 =!= null then r#0
+        else (
+            printerr "warning: regularity: the linear program gave no certified answer; using topcom instead";
+            topcomIsRegularTriangulation Ts#i))
+    )
 
 -- Charge matrix Q of a configuration A: an integer matrix whose rows form
 -- a basis of ker A over ZZ.  Rows generate the lattice of linear relations
@@ -5395,6 +5483,43 @@ TEST /// -- constructors no longer use topcom's fine triangulation; makeFine.
 restart
 needsPackage "Triangulations"
 *-
+TEST /// -- regularities, wallRows, coneInteriorLatticePoints: regularity of many triangulations at once.
+  debug Triangulations
+  -- the same answers as isRegularTriangulation, one at a time
+  agree = Ts -> regularities Ts === apply(Ts, T -> isRegularTriangulation T)
+  M6 = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}  -- 18 triangulations, 16 regular
+  Ts = triangulations M6
+  assert(#Ts == 18 and #select(regularities Ts, identity) == 16 and agree Ts)
+  assert agree triangulations(promote(M6, QQ) * (1/3))
+  F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}  -- a complete fan
+  assert agree triangulations(F, Homogenize => false)
+  -- points in the interior (unused points: insertion walls)
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{0,0,0},{1,0,0}}
+  assert agree triangulations C
+  assert(regularities {} == {})
+  -- the answers of coneInteriorLatticePoints are certified, also those from a shared certificate
+  (G, rowLists) = wallRows(matrix first Ts, Ts/max)
+  rs = coneInteriorLatticePoints(- G, rowLists)
+  assert all(#rs, i -> (
+          S := rowLists#i; r := rs#i; A := (- G)^S;
+          if r#0 then all(flatten entries(A * transpose matrix {r#1}), a -> a < 0)
+          else all(r#1, y -> y >= 0) and any(r#1, y -> y > 0) and matrix {r#1} * A == 0))
+///
+
+TEST /// -- sortedList is sort.
+  L = toList(1 .. 300);
+  assert(sortedList L === L and sortedList reverse L === L)
+  setRandomSeed 1;
+  M = apply(400, i -> {random 50, random 50});
+  assert(sortedList M === sort M)
+  state = random 1000;
+  setRandomSeed 1;
+  M = apply(400, i -> {random 50, random 50});
+  sortedList reverse M;
+  assert(random 1000 == state)  -- the state of random is not changed
+  assert(sortedList {} === {} and sortedList {3,1,2} === {1,2,3} and sortedList {2,2,1} === {1,2,2})
+///
+
 TEST /// -- simplicialFans, oneSimplicialFan, starTriangulations, oneStarTriangulation.
   -- good(T, fine): T is a regular triangulation, and fine if asked.
   good = (T, fine) -> T =!= null and isWellDefined T and isRegularTriangulation T and (not fine or isFine T)

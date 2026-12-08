@@ -77,6 +77,7 @@ export {
     "randomStarTriangulation",
     "generateTriangulations",
     "flipGraph",
+    "secondaryFan",
     
     "regularFineTriangulation", -- of a point set
     "regularFineStarTriangulation", -- of a point set, with origin added
@@ -86,6 +87,7 @@ export {
     "fineStarTriangulation", -- don't really need this?
 
     "ConeIndex",
+    "Cones",
     "DegreeMatrix",
     "Edges",
     "Steps"
@@ -3608,8 +3610,7 @@ doc ///
     allTriangulations
 ///
 
-"doc" -- currently unexported, as it it not seriously tested yet
-///
+doc ///
   Key
     secondaryFan
     (secondaryFan, Triangulation)
@@ -3661,32 +3662,22 @@ doc ///
       {\tt DegreeMatrix}: see Description
   Description
     Text
-      Returns a flip-graph-shaped representation of the secondary fan.
-      Each regular triangulation, fine or not, gives a maximal
-      (full-dimensional) cone of the fan; adjacent cones (sharing a wall)
-      correspond to triangulations connected by a bistellar flip.
-      Regular subdivisions that are not triangulations give the
-      lower-dimensional cones, and are not enumerated.  With
-      {\tt Fine => true}, only the cones of fine triangulations are
-      computed; their union is a convex cone, but in general not the
-      whole space.
-    Text
-      The returned hash table has four entries:
-    Text
-      $\bullet$ {\tt Triangulations}: list of the regular triangulations
-      reached from the starting triangulation.
-    Text
-      $\bullet$ {\tt Edges}: list of triples {\tt (i, j, circuit)} giving
-      the bistellar flips, in the same format as @TO flipGraph@.
-    Text
-      $\bullet$ {\tt Cones}: list of integer matrices, one per
-      triangulation; row $k$ of {\tt F.Cones#i} is the inequality
-      $z_k' \cdot t \ge 0$ defining the $k$-th facet of the
-      $i$-th secondary cone, in the shared $Q$-coordinate system.
-    Text
-      $\bullet$ {\tt DegreeMatrix}: the integer matrix $Q$ used for all
-      the cones (so callers can lift $t \in \mathbb{R}^{N-d}$ back to
-      weights $w \in \mathbb{R}^N$ via {\tt solve(Q, t)}).
+      The secondary fan of a configuration $A$ (its columns are points, or
+      vectors) has one maximal cone for each regular triangulation of $A$:
+      the set of height vectors that induce it (see @TO secondaryCone@).  Two
+      maximal cones share a facet exactly when their triangulations differ by
+      one bistellar flip.  Regular subdivisions that are not triangulations
+      give the lower-dimensional cones; they are not computed.
+
+      This function walks over bistellar flips, starting at a regular
+      triangulation and passing only through regular ones, and computes the
+      cone of each triangulation found, all in the coordinates of one degree
+      matrix $Q$.  The cones cover the support of the secondary fan: the whole
+      space for a point set, and the pointed cone spanned by the columns of
+      $Q$ for a complete fan (vectors whose positive span is the whole space).
+      With {\tt Fine => true}, only the cones of the fine regular
+      triangulations are found; the closure of their union is a convex cone,
+      in general smaller than the support.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
       F = secondaryFan A
@@ -3695,6 +3686,32 @@ doc ///
       F.DegreeMatrix
       first F.Cones
       # (secondaryFan(A, Fine => true)).Triangulations
+    Text
+      For a vector configuration, such as the rays of a complete fan, use
+      {\tt Homogenize => false}.  The 6 rays of this complete fan in the
+      plane have 18 regular triangulations (simplicial fans whose rays are
+      among them), and only one of them uses all 6 rays.
+    Example
+      H = transpose matrix {{1,0},{1,1},{0,1},{-1,0},{-1,-1},{0,-1}}
+      F = secondaryFan(H, Homogenize => false);
+      # F.Triangulations
+      # (secondaryFan(H, Homogenize => false, Fine => true)).Triangulations
+    Text
+      The returned hash table has four entries.
+
+      $\bullet$ {\tt Triangulations}: the list of the regular triangulations
+      found.
+
+      $\bullet$ {\tt Edges}: a list of triples {\tt (i, j, circuit)}, one for
+      each bistellar flip between them, as in @TO flipGraph@.
+
+      $\bullet$ {\tt Cones}: a list of integer matrices, one for each
+      triangulation.  The closed cone of the $i$-th triangulation is the set of
+      $t$ with {\tt (F.Cones#i) * t} $\ge 0$, where $t = Q w$ for a height
+      vector $w$ (one entry per column of $A$).
+
+      $\bullet$ {\tt DegreeMatrix}: the integer matrix $Q$ used for all the
+      cones; {\tt solve(Q, t)} gives a height vector $w$ with $Q w = t$.
   Caveat
     The rows of each cone matrix may include redundant inequalities (see
     @TO secondaryCone@).  The number of regular triangulations grows
@@ -4832,7 +4849,7 @@ TEST ///
 -- secondaryFan and the engine/topcom Strategy switch produce identical
 -- flipGraph data on a small example.  Cones are full-dim (we asked for
 -- regular triangulations only) and live in the same Q-coords.
-debug Triangulations -- secondaryFan, coneInteriorLatticePoint are not exported
+debug Triangulations -- coneInteriorLatticePoint is not exported
 A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
 Feng = secondaryFan(A, Strategy => Engine)
 Ftc  = secondaryFan(A, Strategy => Topcom)
@@ -4864,6 +4881,36 @@ setRandomSeed 0
 weights = for k from 1 to 50 list transpose matrix {for i from 1 to numcols A list random(-100, 100)}
 assert all(weights, w -> any(Ftc.Cones, M -> inClosed(M, Q * w)))
 assert all(weights, w -> number(Ftc.Cones, M -> inOpen(M, Q * w)) <= 1)
+///
+
+TEST /// -- secondaryFan of a complete fan (Homogenize => false), and starts that are errors.
+  -- F7: the 7 rays of a complete simplicial fan in R^4.
+  F7 = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
+  -- the same regular triangulations as topcom (with the regularity test)
+  F = secondaryFan(F7, Homogenize => false)
+  assert(#F.Triangulations == 17)
+  assert(set(F.Triangulations/max) === set((simplicialFans(F7, Fine => false))/max))
+  Ff = secondaryFan(F7, Homogenize => false, Fine => true)
+  assert(#Ff.Triangulations == 10)
+  assert(set(Ff.Triangulations/max) === set((simplicialFans F7)/max))
+  -- The support is the cone spanned by the columns of Q: a point Q * lambda
+  -- (lambda > 0, random, so not on a wall) is in exactly one open cone, and a
+  -- point -Q * lambda is in no closed cone.
+  Q = F.DegreeMatrix
+  setRandomSeed 1
+  inside = for k to 49 list Q * transpose matrix {for i to 6 list random(1, 10^9)}
+  outside = for k to 19 list -(Q * transpose matrix {for i to 6 list random(1, 10^9)})
+  assert all(inside, t -> number(F.Cones, Z -> all(flatten entries(Z * t), x -> x > 0)) == 1)
+  assert all(outside, t -> not any(F.Cones, Z -> all(flatten entries(Z * t), x -> x >= 0)))
+  -- A non-regular start is an error (the "mother" triangulation).
+  M = transpose matrix {{4,0},{0,4},{0,0},{2,1},{1,2},{1,1}}
+  Tm = triangulation(M, {{0,1,4},{1,2,5},{0,2,3},{0,3,4},{1,4,5},{2,3,5},{3,4,5}})
+  assert not isRegularTriangulation Tm
+  assert(try (secondaryFan Tm; false) else true)
+  -- With Fine => true, a non-fine start is an error; with Fine => false it is fine.
+  T0 = first select(simplicialFans(F7, Fine => false), T -> not isFine T)
+  assert(try (secondaryFan(T0, Fine => true); false) else true)
+  assert(#(secondaryFan T0).Triangulations == 17)
 ///
 
 -*

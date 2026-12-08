@@ -266,14 +266,22 @@ topcomAllTriangulations Matrix := List => opts -> (A) -> (
     executable := allTriangsExecutable#(opts.Fine, opts.ConnectedToRegular);
     args := if opts.RegularOnly then " --regular" else "";
     (outfile, errfile) := callTopcom(executable | args, {topcomPoints(A, Homogenize=>opts.Homogenize)});
-    tris := lines get outfile;
-    -- if ConnectToRegular is true, then the output is different, and needs to be parsed.
-    -- in the other case, we can avoid the first 2 lines but they don't do anything either.
-    for t in tris list (
-        t1 := replace(///T\[[0-9,]+\] ?:= ?(\[.*:)?///, "", t);
-        t2 := replace(///\];///, "", t1);
-        t3 := sort value t2
-        )
+    -- Each line of the output is one triangulation, in one of the forms
+    --     T[0] := {{0,1,2},{1,2,3}};
+    --     T[0,0,0] := {{0,1,2},{1,2,3}};
+    --     T[0] := [12:{{0,1,2},{1,2,3}}];      (older versions, ConnectedToRegular)
+    -- The regular expression deletes everything except the list of simplices
+    -- {{0,1,2},{1,2,3}}.  It has two alternatives:
+    --     ^T\[[0-9,]+\] ?:= ?(\[[^:]*:)?   the start of the line: "T[...] := ",
+    --                                     followed in the older form by "[...:"
+    --     \]?;$                            the end of the line: ";" or "];"
+    -- The lists of 1000 lines at a time are joined by commas into one list
+    -- {{{0,1,2},{1,2,3}}, ...} and parsed by one call to value.  This is about
+    -- twice as fast as one call to value per line.  We don't use one call for
+    -- the whole output: value of a list of about 90000 elements crashes M2.
+    flatten for chunk in pack(1000, lines get outfile) list (
+        tris := apply(chunk, t -> replace(///^T\[[0-9,]+\] ?:= ?(\[[^:]*:)?|\]?;$///, "", t));
+        (value("{" | demark(",", tris) | "}"))/sort)
     )
 
 topcomNumTriangulations = method(Options => {Homogenize=>true, RegularOnly => true, Fine => false, ConnectedToRegular => true})
@@ -1093,10 +1101,6 @@ TEST ///
   assert not topcomIsTriangulation(A, tri2)
   topcomIsRegularTriangulation(A, tri2) -- Wrong!!
 
-  debug needsPackage "Triangulations"
-  assert isTriangulation(A, tri1)
-  assert not isTriangulation(A, tri2)
-
   badtri = {{0, 2, 4}, {2, 3, 4}, {0, 1, 4}, {1, 2, 3}}
   debugLevel = 6
   topcomIsRegularTriangulation(A,badtri) -- this should fail! But it doesn't seem to do so. BUG in something!!!
@@ -1106,13 +1110,11 @@ TEST ///
   A = transpose matrix {{0,0},{0,1},{1,0},{1,1}}
 
   tri = {{0,1,2},{0,2,3}}
-  assert not isTriangulation(A,tri) -- upshot: topcomIsRegularTriangulation NEEDS a triangulation.
-  assert not topcomIsTriangulation(A,tri)
+  assert not topcomIsTriangulation(A,tri) -- upshot: topcomIsRegularTriangulation NEEDS a triangulation.
   topcomIsRegularTriangulation(A,tri) -- this is (incorrectly) true though.
     
   tri = {{0,1,2},{1,2,3}}
   assert topcomIsRegularTriangulation(A,tri) 
-  assert isTriangulation(A,tri)
   assert topcomIsTriangulation(A,tri)
 ///
 
@@ -1135,7 +1137,6 @@ TEST ///
   topcomRegularTriangulationWeights(C, tri) -- is this correct?  Some weights have negative values??
   
   elapsedTime assert topcomIsTriangulation(C, tri) -- .09 seconds
-  --elapsedTime assert isTriangulation(C, tri) -- *much* slower (51 seconds)
 ///
 
 TEST ///

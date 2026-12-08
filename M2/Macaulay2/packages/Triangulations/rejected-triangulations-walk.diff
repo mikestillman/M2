@@ -1,0 +1,169 @@
+diff --git a/M2/Macaulay2/packages/Triangulations.m2 b/M2/Macaulay2/packages/Triangulations.m2
+index b6d8f965a8..8f63446aa1 100644
+--- a/M2/Macaulay2/packages/Triangulations.m2
++++ b/M2/Macaulay2/packages/Triangulations.m2
+@@ -714,18 +714,20 @@ allTriangulations Matrix := List => opts -> A -> (
+ -- requested properties.  The options say which triangulations; the method is
+ -- chosen so that the answer is complete:
+ --   RegularOnly => false: topcom enumerates all triangulations.
+---   RegularOnly => true, point set: topcom's regular flip search.  It finds all:
+---     the regular triangulations are connected by regular flips, and the
+---     heights giving fine triangulations form a convex set, so the fine regular
+---     ones are connected by fine regular flips.
+---   RegularOnly => true, vector configuration: topcom enumerates all, then we
+---     keep the regular ones (topcom's search is unreliable on non-acyclic input).
+--- ConnectedToRegular => true / false overrides this (search / enumerate all).
+--- Limit => n: instead, a flip walk from oneTriangulation A, through the
+--- triangulations with the requested properties, stopping after n of them.
+--- If n is not reached, the walk found all of them if RegularOnly (the regular
+--- ones are connected by regular flips, the fine regular ones by fine regular
+--- flips), and otherwise all those connected to the start by such flips.
++--   RegularOnly => true: a flip walk (flipWalk) from oneTriangulation A through
++--     the regular triangulations (fine ones, if Fine).  It finds all: the
++--     regular triangulations are connected by regular flips, and the heights
++--     giving fine triangulations form a convex set, so the fine regular ones
++--     are connected by fine regular flips (see secondaryFan-review.md).  This
++--     is much faster than topcom when the regular triangulations are a small
++--     part of all of them (fans: topcom has to enumerate all, its search being
++--     unreliable on non-acyclic input).
++-- ConnectedToRegular => true / false: use topcom instead (search from a
++-- regular triangulation / enumerate all, then keep the regular ones if
++-- RegularOnly).
++-- Limit => n: a flip walk as above, also with RegularOnly => false, stopping
++-- after n triangulations.  If n is not reached, the walk found all of them if
++-- RegularOnly, and otherwise all those connected to the start by such flips.
+ -- mustHaveTriangulation(M, fine): the columns of M span, so they have a
+ -- triangulation; if fine is true, true iff they must have a fine one (then also
+ -- a fine regular one): no column is zero, and no two columns are positive
+@@ -753,16 +755,28 @@ triangulations = method(Options => {
+ triangulations Matrix := List => opts -> A -> (
+     M := if opts.Homogenize then augment A else A;
+     if rank M < numRows M then return {};  -- the columns do not span: no triangulations
+-    if opts.Limit =!= infinity then (
++    if opts.Limit =!= infinity or (opts.RegularOnly and opts.ConnectedToRegular === null) then (
+         T0 := oneTriangulation(A, Homogenize => opts.Homogenize, Fine => opts.Fine);
+         if T0 === null or opts.Limit < 1 then return {};
+         keep := if opts.RegularOnly then T -> isRegularTriangulation T else T -> true;
+         return flipWalk(T0, opts.Fine, keep, opts.Limit));
+-    search := opts.ConnectedToRegular ?? (opts.RegularOnly and opts.Homogenize);
+-    topcomTestsRegularity := opts.RegularOnly and search;
++    topcomTriangulations(A, opts.Homogenize, opts.Fine, opts.ConnectedToRegular ?? false, opts.RegularOnly)
++    )
++
++-- topcomTriangulations(A, homogenize, fine, search, regularOnly): the
++-- triangulations of the columns of A (points if homogenize, vectors if not),
++-- fine if fine, regular if regularOnly, computed by topcom: by its search from
++-- a regular triangulation if search, otherwise by enumerating all of them.
++-- With search and regularOnly topcom keeps only regular ones; with
++-- regularOnly and not search, we keep the regular ones.
++topcomTriangulations = method()
++topcomTriangulations(Matrix, Boolean, Boolean, Boolean, Boolean) := List =>
++  (A, homogenize, fine, search, regularOnly) -> (
++    M := if homogenize then augment A else A;
++    topcomTestsRegularity := regularOnly and search;
+     callTopcom := () -> topcomAllTriangulations(A,
+-        Homogenize => opts.Homogenize,
+-        Fine => opts.Fine,
++        Homogenize => homogenize,
++        Fine => fine,
+         ConnectedToRegular => search,
+         RegularOnly => topcomTestsRegularity);
+     tris := callTopcom();
+@@ -770,7 +784,7 @@ triangulations Matrix := List => opts -> A -> (
+     -- must exist, topcom failed (this happened once in a while).  Retry, always
+     -- warning, so that we learn whether this still happens.  (Regularity does
+     -- not matter here: if a (fine) triangulation exists, a (fine) regular one does.)
+-    if #tris == 0 and mustHaveTriangulation(M, opts.Fine) then (
++    if #tris == 0 and mustHaveTriangulation(M, fine) then (
+         maxAttempts := 3;
+         attempt := 1;
+         while #tris == 0 and attempt < maxAttempts do (
+@@ -784,7 +798,7 @@ triangulations Matrix := List => opts -> A -> (
+         );
+     vecs := transpose entries M;
+     Ts := for t in tris list newTriangulation(M, vecs, t);
+-    if opts.RegularOnly and not topcomTestsRegularity then select(Ts, T -> isRegularTriangulation T)
++    if regularOnly and not topcomTestsRegularity then select(Ts, T -> isRegularTriangulation T)
+     else Ts
+     )
+ 
+@@ -883,7 +897,7 @@ topcomPlacing = (A, h) -> (
+ --      totally cyclic (0 in the interior of the convex hull): the cones over the
+ --        boundary simplices of topcom's placing triangulation of the convex
+ --        hull, as a point set (a regular fan);
+---      otherwise: the first regular one from triangulations (slow; TODO).
++--      otherwise: the first regular one of all triangulations (topcom; slow; TODO).
+ --   2. If Fine => true: pull each unused column (this keeps regularity).
+ -- The result is always regular, also with RegularOnly => false.
+ oneTriangulation = method(Options => {
+@@ -911,7 +925,7 @@ oneTriangulation Matrix := Triangulation => opts -> A -> (
+                     f := drop(s, {i, i});
+                     counts#f = (if counts#?f then counts#f else 0) + 1);
+                 for f in keys counts list if counts#f == 1 then f else continue)
+-            else max first triangulations(MR, Homogenize => false, RegularOnly => true);
++            else max first topcomTriangulations(MR, false, false, false, true);
+     T := triangulation(A, apply(tri0, s -> sort R_s), Homogenize => opts.Homogenize);
+     if opts.Fine then makeFine T else T
+     )
+@@ -2604,7 +2618,7 @@ doc ///
+       by default ({\tt null}) the method is chosen automatically (see below);
+       {\tt true} forces topcom's search from a regular triangulation, which
+       finds only triangulations connected to it by flips; {\tt false} forces
+-      the enumeration of all triangulations
++      topcom's enumeration of all triangulations
+     Limit => ZZ
+       if given, at most this many triangulations are returned, found by a
+       flip walk (see below)
+@@ -2616,26 +2630,24 @@ doc ///
+     Text
+       By default this returns every triangulation, regular or not, fine or
+       not.  The options restrict the answer; they do not change how complete
+-      it is.  The method is chosen so that the answer is complete:
+-      without {\tt RegularOnly}, topcom enumerates all triangulations (also
+-      those not connected by flips to a regular one); with
+-      {\tt RegularOnly => true}, for a point set, topcom searches from a
+-      regular triangulation through regular flips, which reaches all regular
+-      (and all fine regular) triangulations; for a vector configuration,
+-      topcom enumerates all triangulations and the regular ones are kept,
+-      using @TO isRegularTriangulation@.
+-    Text
+-      With {\tt Limit => n}, topcom is not used for the enumeration.
+-      Instead, starting from @TO oneTriangulation@, a breadth-first search
+-      through flips visits the triangulations with the requested properties
+-      (as @TO generateTriangulations@ does), and stops after $n$ of them.
++      it is.  The method is chosen so that the answer is complete.
++      Without {\tt RegularOnly}, topcom enumerates all triangulations (also
++      those not connected by flips to a regular one).  With
++      {\tt RegularOnly => true}, topcom is not used: starting from
++      @TO oneTriangulation@, a breadth-first search through flips visits the
++      regular triangulations (as @TO generateTriangulations@ does), testing
++      each with @TO isRegularTriangulation@.  This finds all of them, since
++      the regular triangulations are connected by flips between regular
++      ones, and the fine regular ones by flips between fine regular ones.
++      Set {\tt ConnectedToRegular} to use topcom instead.
++    Text
++      With {\tt Limit => n}, the same search is used, also without
++      {\tt RegularOnly}, and it stops after $n$ triangulations.
+       Which ones are returned depends on the starting triangulation.  If
+       fewer than $n$ are found, the answer is complete when
+-      {\tt RegularOnly => true} (the regular triangulations are connected by
+-      flips between regular ones, and the fine regular ones by flips between
+-      fine regular ones); otherwise it consists of those connected to the
+-      starting triangulation by flips (by support-preserving flips, if
+-      {\tt Fine => true}).
++      {\tt RegularOnly => true}; otherwise it consists of those connected
++      to the starting triangulation by flips (by support-preserving flips,
++      if {\tt Fine => true}).
+     Example
+       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+       #triangulations(A, Fine => true, RegularOnly => true, Limit => 3)
+@@ -2657,7 +2669,8 @@ doc ///
+     no fine triangulation exists, which happens exactly when a column is zero
+     or two columns are positive multiples of each other (for a point set: a
+     repeated point).  Otherwise a (fine) regular triangulation always exists;
+-    if topcom returns none, a warning is printed and topcom is called again.
++    if topcom is used and returns none, a warning is printed and topcom is
++    called again.
+   SeeAlso
+     allTriangulations
+     generateTriangulations

@@ -314,14 +314,17 @@ triangulation(Matrix, List) := Triangulation => opts -> (A, tri) -> (
 -- the same configuration (e.g. all those found by one search).  For internal
 -- use: only the simplex sizes are checked (topcom output has been invalid; see
 -- topcomPlacing).  The simplices are sorted, and so is the list of them.
-newTriangulation = (M, vecs, tri) -> newTriangulationSorted(M, vecs, sort(tri/sort))
+newTriangulation = method()
+newTriangulation(Matrix, List, List) := Triangulation => (M, vecs, tri) ->
+    newTriangulationSorted(M, vecs, sort(tri/sort))
 
 -- newTriangulationSorted(M, vecs, tri): the same, for a list tri of sorted
 -- simplices that is already sorted (not checked).  Used by flipTriangulation:
 -- a flip changes only a few simplices, and inserting them into the sorted list
 -- (insertSorted) is cheaper than sorting it again (for 20000 simplices, 1.7 ms
 -- against 6.5 ms for sort(..., Stable => true) and 55 ms for sort).
-newTriangulationSorted = (M, vecs, tri) -> (
+newTriangulationSorted = method()
+newTriangulationSorted(Matrix, List, List) := Triangulation => (M, vecs, tri) -> (
     if not all(tri, t -> #t == numRows M) then
         error "internal error: simplices of the wrong size";
     T := new Triangulation from {

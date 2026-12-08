@@ -1056,6 +1056,49 @@ circuitOf = (M, c) -> (
         flatten entries Z)
     )
 
+-- wallCandidate(M, c): the flip candidate {pos, neg} of the wall c (d+1
+-- columns of M spanning a space of dimension d): the columns of c where its
+-- circuit is positive, and where it is negative, ordered by rsort (so it does
+-- not depend on the sign of the circuit).
+wallCandidate = method()
+wallCandidate(Matrix, List) := List => (M, c) -> (
+    z := circuitOf(M, c);
+    rsort {c_(positions(z, zi -> zi > 0)), c_(positions(z, zi -> zi < 0))}
+    )
+
+-- flipData T: a MutableHashTable, cached in T, from which the flip candidates
+-- of T are read (see incremental-flips-design.md; a later step updates it
+-- after a flip instead of building it again).  Keys:
+--   "facets"      facet f (a simplex of max T minus one vertex) => the list of
+--                 its apexes, the vertices a with f | {a} a simplex (1 or 2);
+--                 a facet with 2 apexes gives the wall sort(f | apexes)
+--   "candidates"  flip candidate (see wallCandidate) => the number of walls
+--                 giving it, among the walls from "facets" and the insertion
+--                 walls sigma | {v} (sigma a simplex, v an unused column)
+flipData = method()
+flipData Triangulation := MutableHashTable => T -> T.cache.flipData ??= newFlipData(matrix T, max T)
+
+newFlipData = method()
+newFlipData(Matrix, List) := MutableHashTable => (M, tri) -> (
+    facets := new MutableHashTable;
+    for s in tri do for i from 0 to #s - 1 do (
+        f := drop(s, {i, i});
+        facets#f = if facets#?f then append(facets#f, s#i) else {s#i});
+    candidates := new MutableHashTable;
+    addWall := c -> (
+        k := wallCandidate(M, c);
+        candidates#k = (candidates#k ?? 0) + 1);
+    for f in keys facets do (
+        a := facets#f;
+        if #a == 2 then addWall sort(f | a));
+    -- insertion walls: in non-acyclic configurations the flips that insert an
+    -- unused column v can be the only non-fine neighbors of tri
+    used := set flatten tri;
+    for sigma in tri do for v from 0 to numcols M - 1 do
+        if not used#?v then addWall sort append(sigma, v);
+    new MutableHashTable from {"facets" => facets, "candidates" => candidates}
+    )
+
 flipCandidates = method()
 
 -- For each codim-2 wall of `tri` (a pair of maximal simplices whose union has
@@ -1064,29 +1107,7 @@ flipCandidates = method()
 -- on walls of the triangulation, and are the candidate inputs to bistellarFlip.
 -- Some candidates do not correspond to a legal flip in `tri` (the wrong half
 -- of the circuit is the one present); for those, bistellarFlip returns null.
-flipCandidates Triangulation := T -> (
-    M := matrix T;
-    tri := max T;
-    -- (d+1)-walls considered are of two kinds:
-    --   (a) codim-2 walls of `tri` (unions of adjacent maximal simplices).
-    --   (b) sigma ∪ {v} for each maximal simplex sigma in `tri` and each
-    --       column v not in vertices(tri).  These are not walls of `tri`,
-    --       but they are supports of bistellar flips that *insert* v; in
-    --       non-acyclic configurations such flips can be the only non-fine
-    --       neighbors of `tri`, missed by the codim-2-wall enumeration.
-    used := set flatten tri;
-    n := numcols M;
-    insertWalls := flatten for sigma in tri list
-        for v from 0 to n-1 list (
-            if used#?v then continue;
-            sort append(sigma, v)
-            );
-    walls := unique join(wallsOf tri, insertWalls);
-    unique for c in walls list (
-        z := circuitOf(M, c);
-        rsort {c_(positions(z, zi -> zi > 0)), c_(positions(z, zi -> zi < 0))}
-        )
-    )
+flipCandidates Triangulation := List => T -> sort keys (flipData T)#"candidates"
 flipCandidates(Matrix, List) := (A, tri) -> flipCandidates triangulation(A, tri)
 
 -- insertionWalls(M, tri): the pairs (c, v), one for each column v not used by

@@ -70,7 +70,6 @@ export {
     "oneTriangulation",
     "simplicialFans",
     "oneSimplicialFan",
-    "sortedList",
     "starTriangulations",
     "oneStarTriangulation",
     "randomTriangulation",
@@ -315,33 +314,7 @@ triangulation(Matrix, List) := Triangulation => opts -> (A, tri) -> (
 -- the same configuration (e.g. all those found by one search).  For internal
 -- use: only the simplex sizes are checked (topcom output has been invalid; see
 -- topcomPlacing).  The simplices are sorted, and so is the list of them.
-newTriangulation = (M, vecs, tri) -> newTriangulationSorted(M, vecs, sortedList(tri/sort))
-
--- sortedList L: sort L, avoiding the slow case of sort (exported: StringTorics
--- sorts long lists of triangulations).  In Macaulay2 1.26.11, sort is
--- quadratic on lists that are already (nearly) sorted, or reversed: its
--- quicksort always takes the first element as pivot, since randomint() always
--- returns 0 (GitHub issue #4604; PR #4768 fixes sort).  E.g.
--- triangulation(A, max T) took 0.45 s for 1820 simplices, 0.013 s with the
--- list shuffled.  So: a sorted L is returned as it is (one pass; worth
--- keeping), and otherwise L is first shuffled by a fixed permutation, from a
--- linear congruential generator of its own, so as not to change the state of
--- random.  TODO: drop the shuffle once sort is fixed in a release (as
--- StringTorics' faceDataSort does the same).
-sortedList = method()
-sortedList List := List => L -> (
-    n := #L;
-    if all(n - 1, i -> member(L#i ? L#(i+1), {symbol <, symbol ==})) then return L;
-    if n < 100 then return sort L;
-    perm := new MutableList from toList(0 .. n-1);
-    x := 12345;
-    for i from 1 to n-1 do (
-        j := n - i;
-        x = (1103515245 * x + 12345) % 2147483648;
-        k := (x // 16) % (j + 1);
-        (perm#j, perm#k) = (perm#k, perm#j));
-    sort L_(toList perm)
-    )
+newTriangulation = (M, vecs, tri) -> newTriangulationSorted(M, vecs, sort(tri/sort))
 
 -- newTriangulationSorted(M, vecs, tri): the same, for a list tri of sorted
 -- simplices that is already sorted (not checked).  Sorting is slow on
@@ -1047,7 +1020,7 @@ delaunaySubdivision Matrix := A -> regularSubdivision(A, delaunayWeights A)
 -- TODO: make an interface that yields the next triangulation when called? (matching python usage).
 --------------------------------------
 sortTriangulation = method()
-sortTriangulation List := (T) -> sortedList for t in T list sort t
+sortTriangulation List := (T) -> sort for t in T list sort t
 
 -- wallsOf tri: the unions of two simplices of tri sharing a facet (sorted
 -- lists of d+1 indices, sorted).  Linear in #tri: each facet (a simplex minus
@@ -2953,36 +2926,6 @@ doc ///
     simplicialFans
     triangulations
     regularFineFanTriangulation
-///
-
-doc ///
-  Key
-    sortedList
-    (sortedList, List)
-  Headline
-    sort a list, fast also when it is nearly sorted
-  Usage
-    sortedList L
-  Inputs
-    L:List
-  Outputs
-    :List
-      the same as {\tt sort L}
-  Description
-    Text
-      In Macaulay2 1.26.11, @TO sort@ takes time quadratic in the length of
-      the list when the list is already sorted, nearly sorted, or reversed
-      (GitHub issue 4604).  Lists of triangulations are often like this: the
-      functions of this package return their triangulations sorted, and their
-      simplices too.  {\tt sortedList} returns a sorted list as it is (after
-      one pass to check it), and otherwise shuffles it before sorting.  The
-      shuffle does not use or change the state of @TO random@.
-    Example
-      L = toList(1 .. 5000);
-      elapsedTime(sort reverse L == L)
-      elapsedTime(sortedList reverse L == L)
-  SeeAlso
-    sort
 ///
 
 doc ///
@@ -5504,20 +5447,6 @@ TEST /// -- regularities, wallRows, coneInteriorLatticePoints: regularity of man
           S := rowLists#i; r := rs#i; A := (- G)^S;
           if r#0 then all(flatten entries(A * transpose matrix {r#1}), a -> a < 0)
           else all(r#1, y -> y >= 0) and any(r#1, y -> y > 0) and matrix {r#1} * A == 0))
-///
-
-TEST /// -- sortedList is sort.
-  L = toList(1 .. 300);
-  assert(sortedList L === L and sortedList reverse L === L)
-  setRandomSeed 1;
-  M = apply(400, i -> {random 50, random 50});
-  assert(sortedList M === sort M)
-  state = random 1000;
-  setRandomSeed 1;
-  M = apply(400, i -> {random 50, random 50});
-  sortedList reverse M;
-  assert(random 1000 == state)  -- the state of random is not changed
-  assert(sortedList {} === {} and sortedList {3,1,2} === {1,2,3} and sortedList {2,2,1} === {1,2,2})
 ///
 
 TEST /// -- simplicialFans, oneSimplicialFan, starTriangulations, oneStarTriangulation.

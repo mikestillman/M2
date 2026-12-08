@@ -36,6 +36,8 @@ BENCHMARK = str -> null -- set to `TEST str` if you wish to run these longer tes
 export {
     -- code to be moved to Topcom
     "Chirotope",
+    "chirotope",
+    "naiveChirotope",
     
     -- types defined here
     "Triangulation",
@@ -46,9 +48,6 @@ export {
     "refinesFaceFan",
     "isFine",
     "degreeMatrix",
-
-    "chirotope",
-    "naiveChirotope",
 
     "isRegularTriangulation",
     "regularTriangulationWeights",
@@ -1067,16 +1066,31 @@ wallCandidate(Matrix, List) := List => (M, c) -> (
     )
 
 -- flipData T: a MutableHashTable, cached in T, from which the flip candidates
--- of T are read (see incremental-flips-design.md; a later step updates it
--- after a flip instead of building it again).  Keys:
+-- of T are read (see incremental-flips-design.md).  Keys:
 --   "facets"      facet f (a simplex of max T minus one vertex) => the list of
 --                 its apexes, the vertices a with f | {a} a simplex (1 or 2);
 --                 a facet with 2 apexes gives the wall sort(f | apexes)
 --   "candidates"  flip candidate (see wallCandidate) => the number of walls
 --                 giving it, among the walls from "facets" and the insertion
 --                 walls sigma | {v} (sigma a simplex, v an unused column)
+--   "unused"      the list of the columns not used by T
+-- If T was made by a flip of a triangulation that had its flip data (see
+-- flipTriangulation), it is built from that data and the change, the first time
+-- it is needed (flipDataFrom); otherwise from scratch (newFlipData).
 flipData = method()
-flipData Triangulation := MutableHashTable => T -> T.cache.flipData ??= newFlipData(matrix T, max T)
+flipData Triangulation := MutableHashTable => T ->
+    T.cache.flipData ??= flipDataFrom(T, T.cache#"flipChange" ?? null)
+
+-- flipDataFrom(T, change): the flip data of T, from scratch (change: null), or
+-- from change = (D, outgoing, incoming), stored by flipTriangulation (see
+-- updatedFlipData).
+flipDataFrom = method()
+flipDataFrom(Triangulation, Nothing) := MutableHashTable => (T, nothing) ->
+    newFlipData(matrix T, max T)
+flipDataFrom(Triangulation, Sequence) := MutableHashTable => (T, change) -> (
+    remove(T.cache, "flipChange");  -- so that T does not keep the parent's data alive
+    updatedFlipData(matrix T, change)
+    )
 
 newFlipData = method()
 newFlipData(Matrix, List) := MutableHashTable => (M, tri) -> (
@@ -1094,9 +1108,49 @@ newFlipData(Matrix, List) := MutableHashTable => (M, tri) -> (
     -- insertion walls: in non-acyclic configurations the flips that insert an
     -- unused column v can be the only non-fine neighbors of tri
     used := set flatten tri;
-    for sigma in tri do for v from 0 to numcols M - 1 do
-        if not used#?v then addWall sort append(sigma, v);
-    new MutableHashTable from {"facets" => facets, "candidates" => candidates}
+    unused := select(numcols M, v -> not used#?v);
+    for sigma in tri do for v in unused do addWall sort append(sigma, v);
+    new MutableHashTable from {"facets" => facets, "candidates" => candidates, "unused" => unused}
+    )
+
+-- updatedFlipData(M, (D, outgoing, incoming)): the flip data of the
+-- triangulation obtained from a triangulation with flip data D (not changed) by
+-- removing the simplices in the Set outgoing and adding those in the List
+-- incoming (see flipParts).  The set of used columns must stay the same: this
+-- holds for a flip along a circuit with both sides of size >= 2.
+-- Why this is exact: "candidates" counts the facets with 2 apexes (and the
+-- insertion walls).  A count goes down exactly when a facet goes from 2 apexes
+-- to 1, and up exactly when it goes from 1 to 2.  The facets of simplices that
+-- stay keep their apexes, except those shared with a removed or added simplex,
+-- which are visited here.  Removals are done first, so that no facet ever has
+-- more than 2 apexes.
+updatedFlipData = method()
+updatedFlipData(Matrix, Sequence) := MutableHashTable => (M, change) -> (
+    (D, outgoing, incoming) := change;
+    facets := copy D#"facets";
+    candidates := copy D#"candidates";
+    addWall := c -> (
+        k := wallCandidate(M, c);
+        candidates#k = (candidates#k ?? 0) + 1);
+    dropWall := c -> (
+        k := wallCandidate(M, c);
+        if candidates#k == 1 then remove(candidates, k) else candidates#k = candidates#k - 1);
+    for s in keys outgoing do for i from 0 to #s - 1 do (
+        f := drop(s, {i, i});
+        a := facets#f;
+        if #a == 2 then dropWall sort(f | a);  -- this wall goes away
+        a = delete(s#i, a);
+        if #a == 0 then remove(facets, f) else facets#f = a);
+    for s in incoming do for i from 0 to #s - 1 do (
+        f := drop(s, {i, i});
+        a := append(facets#f ?? {}, s#i);
+        facets#f = a;
+        if #a == 2 then addWall sort(f | a));  -- a new wall
+    -- insertion walls (only if the triangulation is not fine)
+    for v in D#"unused" do (
+        scan(keys outgoing, s -> dropWall sort append(s, v));
+        scan(incoming, s -> addWall sort append(s, v)));
+    new MutableHashTable from {"facets" => facets, "candidates" => candidates, "unused" => D#"unused"}
     )
 
 flipCandidates = method()
@@ -1404,7 +1458,12 @@ flipTriangulation(Triangulation, HashTable, List) := Triangulation => (T, contai
     (outgoing, incoming) := P;
     -- max T is sorted, and removing simplices keeps it sorted
     kept := select(max T, t -> not outgoing#?t);
-    newTriangulationSorted(matrix T, vectors T, insertSorted(kept, incoming))
+    T1 := newTriangulationSorted(matrix T, vectors T, insertSorted(kept, incoming));
+    -- store the change, so that flipData T1 can be built from T's flip data
+    -- when needed (if both sides have size >= 2, the used columns stay the same)
+    if T.cache#?(symbol flipData) and all(affineCircuit, side -> #side >= 2) then
+        T1.cache#"flipChange" = (T.cache.flipData, outgoing, incoming);
+    T1
     )
 
 bistellarFlip(Triangulation, List) := (T, affineCircuit) ->
@@ -1696,14 +1755,7 @@ doc ///
       @SUBSECTION "Creating triangulations"@
     Text
       @UL {
-          TO (allTriangulations, Matrix),
-          TO (someTriangulation, Matrix),
-          TO regularFineTriangulation,
-          TO (regularFineStarTriangulation, Matrix),
-          TO (regularFineFanTriangulation, Matrix),
-          TO (fineStarTriangulation, Matrix, List),
-          TO (makeFine, Triangulation),
-          TO (generateTriangulations, Triangulation),
+          TO (starTriangulations, Matrix)
           }@
     Text
       @SUBSECTION "Properties of triangulations"@
@@ -1737,6 +1789,21 @@ doc ///
       @UL {
           TO (delaunayWeights, Matrix),
           TO (delaunaySubdivision, Matrix)
+          }@
+    Text
+      @SUBSECTION "Legacy functions"@
+    Text
+      Methods which have been superceded by methods above
+    Text
+      @UL {
+          TO (allTriangulations, Matrix),
+          TO (someTriangulation, Matrix),
+          TO regularFineTriangulation,
+          TO (regularFineStarTriangulation, Matrix),
+          TO (regularFineFanTriangulation, Matrix),
+          TO (fineStarTriangulation, Matrix, List),
+          TO (makeFine, Triangulation),
+          TO (generateTriangulations, Triangulation),
           }@
     Text
       @SUBSECTION "Chirotopes"@
@@ -5331,6 +5398,41 @@ TEST /// -- randomTriangulation: the walk is (nearly) uniform, and respects Fine
   assert all(Fs, F -> isWellDefined F and isFine F and isRegularTriangulation F)
   -- no fine star triangulation: the column (1,0) is inside the convex hull
   assert(randomStarTriangulation(transpose matrix {{2,0},{0,2},{-2,-2},{1,0}}) === null)
+///
+
+TEST /// -- flip data after a flip: updated from the parent's data, the same as from scratch
+  debug Triangulations
+  -- sameAsFromScratch T: the flip data of T (built from its parent's data, if
+  -- T was made by a flip) equals the flip data built from scratch (the apexes
+  -- of a facet can be listed in another order)
+  sameAsFromScratch = T -> (
+      D := flipData T;
+      E := newFlipData(matrix T, max T);
+      applyValues(hashTable pairs D#"facets", sort) === applyValues(hashTable pairs E#"facets", sort) and
+      hashTable pairs D#"candidates" === hashTable pairs E#"candidates" and
+      D#"unused" === E#"unused");
+  -- walk(T, n, fine): n random flips from T (fine: only those keeping the
+  -- support), checking sameAsFromScratch at each step.  Returns, for each step
+  -- whose flip data was built by the update (not from scratch), the number of
+  -- unused columns (if > 0, the insertion walls were updated too).
+  walk = (T, n, fine) -> (
+      for i to n - 1 list (
+          cs := flipCircuits(T, fine);
+          T1 := bistellarFlip(T, cs#(random(#cs)));
+          if T1 === null then continue;
+          updated := T1.cache#?"flipChange";
+          assert sameAsFromScratch T1;
+          T = T1;
+          if updated then #((flipData T)#"unused") else continue));
+  setRandomSeed 1;
+  G = transpose matrix flatten for i to 3 list for j to 3 list {i,j};  -- 4 x 4 grid
+  assert(#walk(oneTriangulation(G, Fine => true), 30, true) > 0)
+  -- not fine: some flips change the support (flip data from scratch), and
+  -- some updates have unused columns
+  assert any(walk(oneTriangulation G, 30, false), k -> k > 0)
+  A6 = transpose matrix {{-1,-1,-1,-1},{-1,-1,-1,0},{-1,0,-1,0},{-1,0,0,1},{0,-1,-1,-1},
+      {0,-1,0,-1},{0,1,-1,0},{0,1,2,2},{1,0,-1,-1},{1,0,2,0}};  -- 10 rays, h11 = 6
+  assert(#walk(oneSimplicialFan(A6, Fine => false), 40, false) > 0)
 ///
 
 -*

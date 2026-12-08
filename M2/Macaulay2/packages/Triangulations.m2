@@ -1603,9 +1603,16 @@ secondaryFan = method(Options => {
         Fine => false,
         Limit => infinity,
         DegreeMatrix => null,
-        Strategy => Engine
+        Strategy => Engine,
+        Homogenize => true  -- Matrix form only
         })
 secondaryFan Triangulation := HashTable => opts -> T -> (
+    -- The walk only finds the whole (fine) secondary fan from a regular start,
+    -- and with Fine => true from a fine one: see secondaryFan-review.md.
+    if not isRegularTriangulation(T, Strategy => opts.Strategy) then
+        error "secondaryFan: expected a regular triangulation";
+    if opts.Fine and not isFine T then
+        error "secondaryFan: expected a fine triangulation, since Fine => true";
     Q := if opts.DegreeMatrix === null then degreeMatrix T else opts.DegreeMatrix;
     G := flipGraph(T,
         Limit => opts.Limit,
@@ -1621,7 +1628,11 @@ secondaryFan Triangulation := HashTable => opts -> T -> (
         }
     )
 secondaryFan Matrix := HashTable => opts -> A -> (
-    secondaryFan(regularFineTriangulation A, opts)
+    T := oneTriangulation(A, Homogenize => opts.Homogenize, Fine => opts.Fine);
+    if T === null then error(
+        if opts.Fine then "secondaryFan: the configuration has no fine triangulation"
+        else "secondaryFan: the configuration has no triangulation (the columns do not span)");
+    secondaryFan(T, opts)
     )
 
 volumeVector = method()
@@ -3607,6 +3618,7 @@ doc ///
     [secondaryFan, Limit]
     [secondaryFan, DegreeMatrix]
     [secondaryFan, Strategy]
+    [secondaryFan, Homogenize]
     Cones
   Headline
     secondary fan of a point or vector configuration, as flip graph + cones
@@ -3615,9 +3627,12 @@ doc ///
     F = secondaryFan A
   Inputs
     T:Triangulation
-      a regular triangulation; the search over bistellar flips starts here
+      a regular triangulation (fine, if {\tt Fine => true}); the search over
+      bistellar flips starts here
     A:Matrix
-      a configuration matrix; the search starts at {\tt regularFineTriangulation A}
+      a configuration matrix; the search starts at
+      {\tt oneTriangulation(A, Homogenize => h, Fine => f)}, where h and f are
+      the values of the options {\tt Homogenize} and {\tt Fine}
     Fine => Boolean
       if false (the default), all regular triangulations are enumerated,
       giving the whole secondary fan.  If true, only flips that keep the
@@ -3635,6 +3650,11 @@ doc ///
     Strategy => Symbol
       the regularity test used for each triangulation found: {\tt Engine}
       (the default) or {\tt Topcom}; see @TO isRegularTriangulation@
+    Homogenize => Boolean
+      only for a matrix A: if true (the default), the columns of A are points
+      (a row of 1's is added to A); if false, they are vectors, and the result
+      is the secondary fan of the vector configuration, e.g. of the simplicial
+      fans with these rays
   Outputs
     F:HashTable
       with keys {\tt Triangulations}, {\tt Edges}, {\tt Cones},

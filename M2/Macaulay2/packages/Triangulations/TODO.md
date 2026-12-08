@@ -1,5 +1,45 @@
 # Triangulations package: TODO
 
+**Update (2026-12-07, evening).  START HERE.**
+M2 binary for this work (and for the StringTorics session): Mike's sort fix,
+branch fix/issue-4604 (merge sort, `sort(L, Stable => true)`, PR soon):
+`~/src/m2-prs/issue-4604/src/M2/BUILD/mike/builds.tmp/cmake-appleclang/M2`
+(autotools build: `.../arm64-appleclang/M2`).  It preloads Topcom, so loading a
+Topcom.m2 by FileName needs `Reload => true`.
+Committed today: f01c9e6e46 (sortedList removed; plain sort), 698e35cc02
+(newTriangulationSorted comment), 79fe5028ac (newTriangulation and
+newTriangulationSorted typed methods; dispatch cost unmeasurable),
+2782542cc4 (Topcom.m2: topcomAllTriangulations parses 1000 lines per `value`,
+~1.7x faster than per line; one `value` for everything crashes M2 with a bus
+error for a list of ~90000+ elements -- an M2 bug, old and new binaries, not
+reported; Topcom tests no longer use Triangulations), c5bffe698f (secondaryFan:
+Homogenize option, start from oneTriangulation, errors on a non-regular start
+and on a non-fine start with Fine => true), 21b5e6c973 (notes files added),
+462d9e3f48 (secondaryFan and Cones exported, doc enabled and fixed,
+complete-fan TEST).  insertSorted kept (1.7 ms vs 6.5 ms stable sort vs 55 ms
+sort after a flip of a 20000-simplex triangulation).
+Installed in ~/Library (user dir) with the issue-4604 binary: Topcom =
+2782542cc4, Triangulations = 79fe5028ac (older, on purpose).  Reinstall ONLY
+when Mike asks (the StringTorics session uses the installed copies).
+UNCOMMITTED, for Mike's review: increment 1 of incremental flip candidates
+(design: incremental-flips-design.md, untracked): flipData T (cached:
+"facets" => apexes, "candidates" => wall counts), newFlipData, wallCandidate;
+flipCandidates T = sort keys (flipData T)#"candidates" (order (b), Mike's
+choice).  Checked: same candidates as the old code on 4940 triangulations
+(3532 non-fine); KS#0 0.065 s (old 0.088 s), cached 0.004 s; 41 tests pass
+(HEAD 20.5 s, change 20.3 s back to back); doc install clean.
+Next: increment 2 = lazy incremental update in flipTriangulation (store
+(parent flipData, outgoing, incoming) in T1.cache; build on first
+flipCandidates T1), TEST vs from-scratch along a random walk; expect a walk
+step on KS#0 (h11=404, 1444 simplices) ~1 ms instead of ~65 ms.  Then:
+wallCircuits from flipData; Mike's Stanley-Reisner-across-a-flip function
+(see the design file); C++ warm-LP regularity (biggest gap to regfans:
+simplicialFans ~7x).  Also still on the list: isWellDefined speed;
+secondaryFan speed (topcom + bulk regularity instead of the walk).
+Baseline for increment 2 (KS#0, fine, setRandomSeed 2, warm cache): randomTriangulation(T, Steps => 20)
+0.97 s HEAD / 0.88 s increment 1; Steps => 100: 5.3 s / 5.15 s.  Step profile: benchmark-flipstep.m2
+(untracked).  Other scratch scripts of today are in /tmp/sortbench (not kept).
+
 **Update (2026-12-06, evening).**  Committed since the update below:
 0fae78e7a5 (cheap flips, sortedList), 1c8929e15e (flipParts/flipTriangulation
 typed methods), 95e770f195 (randomTriangulation, randomSimplicialFan,

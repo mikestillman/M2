@@ -1680,9 +1680,8 @@ doc ///
     generating and manipulating triangulations of point or vector configurations
   Description
     Text
-      {\bf Warning!} This package is experimental, and the interface
-      may still be cleaned up and changed (including defaults of optional arguments).  Use only if that bothers
-      you not!
+      This package generates and manipulates triangulations of point or vector configurations,
+      where the points or vectors all have {\bf integer} entries.
     Text
       @SUBSECTION "Data of a triangulation"@
     Text
@@ -5914,11 +5913,16 @@ restart
 
 end----------------------------------------------------
 
+-- in use for other M2: fix/issue-6404, run this on top of that
 restart
 uninstallPackage "Triangulations"
+uninstallPackage "Topcom"
 restart
 needsPackage "Triangulations"
 restart
+installPackage("Topcom", FileName => "~/src/M2-worktree/triangulations-iswelldefined/M2/Macaulay2/packages/Topcom.m2")
+installPackage("Triangulations", FileName => "~/src/M2-worktree/triangulations-iswelldefined/M2/Macaulay2/packages/Triangulations.m2")
+viewHelp oo
 installPackage "Triangulations"
 restart
 check "Triangulations"

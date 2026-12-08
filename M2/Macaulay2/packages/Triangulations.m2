@@ -317,10 +317,10 @@ triangulation(Matrix, List) := Triangulation => opts -> (A, tri) -> (
 newTriangulation = (M, vecs, tri) -> newTriangulationSorted(M, vecs, sort(tri/sort))
 
 -- newTriangulationSorted(M, vecs, tri): the same, for a list tri of sorted
--- simplices that is already sorted (not checked).  Sorting is slow on
--- nearly sorted lists: in Macaulay2 1.26.11, sort is quadratic on them
--- (GitHub issue #4604; PR #4768), and even when fixed, a flip changes only a
--- few simplices, which flipTriangulation inserts in place instead.
+-- simplices that is already sorted (not checked).  Used by flipTriangulation:
+-- a flip changes only a few simplices, and inserting them into the sorted list
+-- (insertSorted) is cheaper than sorting it again (for 20000 simplices, 1.7 ms
+-- against 6.5 ms for sort(..., Stable => true) and 55 ms for sort).
 newTriangulationSorted = (M, vecs, tri) -> (
     if not all(tri, t -> #t == numRows M) then
         error "internal error: simplices of the wrong size";

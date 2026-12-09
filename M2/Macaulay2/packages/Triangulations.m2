@@ -68,11 +68,11 @@ export {
     "oneTriangulation",
     "simplicialFans",
     "oneSimplicialFan",
-    "starTriangulations",
-    "oneStarTriangulation",
+    "starFans",
+    "oneStarFan",
     "randomTriangulation",
     "randomSimplicialFan",
-    "randomStarTriangulation",
+    "randomStarFan",
     "flipGraph",
     "secondaryFan",
     "makeFine",
@@ -832,11 +832,12 @@ starSetup = (A, fn) -> (
     facets
     )
 
--- starTriangulations A: the (fine, regular, by default) star triangulations of
--- the point set A + origin, returned as fans on A (the origin is dropped).
--- A column in the interior of the convex hull is in no star triangulation.
+-- starFans A: the (fine, regular, by default) star fans on A: the fans of
+-- the star triangulations of the point set A + origin (the origin is
+-- dropped), i.e. the simplicial fans on A refining the face fan.
+-- A column in the interior of the convex hull is in no star fan.
 -- RegularOnly, or a finite Limit: a flip walk among the star fans (those
--- refining the face fan) from oneStarTriangulation A, at most Limit of them.
+-- refining the face fan) from oneStarFan A, at most Limit of them.
 -- If RegularOnly, it finds all of them: in the secondary fan, the (fine)
 -- regular star ones are the chambers near the all-ones height, a connected
 -- (convex) region.  This is much faster than topcom when the star
@@ -844,13 +845,13 @@ starSetup = (A, fn) -> (
 -- 20 s, for 206 of the 17129 fine regular triangulations).
 -- Otherwise: all triangulations of the point set (topcom), keeping those in
 -- which every simplex contains the origin.
-starTriangulations = method(Options => {Fine => true, RegularOnly => true, Limit => infinity})
-starTriangulations Matrix := List => opts -> A -> (
-    facets := starSetup(A, "starTriangulations");
+starFans = method(Options => {Fine => true, RegularOnly => true, Limit => infinity})
+starFans Matrix := List => opts -> A -> (
+    facets := starSetup(A, "starFans");
     n := numColumns A;
     if opts.Fine and #unique flatten facets < n then return {};  -- an interior column
     if opts.RegularOnly or opts.Limit =!= infinity then (
-        T0 := oneStarTriangulation(A, Fine => opts.Fine);
+        T0 := oneStarFan(A, Fine => opts.Fine);
         if T0 === null or opts.Limit < 1 then return {};
         fs := facets/set;
         isStarFan := T -> all(max T, t -> any(fs, f -> isSubset(t, f)));
@@ -873,12 +874,11 @@ boundaryFan = (A, tri, facets) -> (
         if #b == numRows A then b else continue)
     )
 
--- oneStarTriangulation A: one regular star triangulation of A + origin (fine
--- by default), as a fan on A: the cones over the boundary simplices of a
--- regular (fine) triangulation of the points A.
-oneStarTriangulation = method(Options => {Fine => true})
-oneStarTriangulation Matrix := Triangulation => opts -> A -> (
-    facets := starSetup(A, "oneStarTriangulation");
+-- oneStarFan A: one regular star fan on A (fine by default): the cones over
+-- the boundary simplices of a regular (fine) triangulation of the points A.
+oneStarFan = method(Options => {Fine => true})
+oneStarFan Matrix := Triangulation => opts -> A -> (
+    facets := starSetup(A, "oneStarFan");
     if opts.Fine and #unique flatten facets < numColumns A then return null;  -- an interior column
     polyT := oneTriangulation(A, Fine => true) ?? oneTriangulation A;
     T := triangulation(A, boundaryFan(A, max polyT, facets), Homogenize => false);
@@ -1452,10 +1452,10 @@ randomSimplicialFan Matrix := Triangulation => opts -> A -> (
     randomWalk(T0, opts.Fine, keep, opts.Steps)
     )
 
-randomStarTriangulation = method(Options => {Steps => 100, Fine => true, RegularOnly => true})
-randomStarTriangulation Matrix := Triangulation => opts -> A -> (
-    facets := starSetup(A, "randomStarTriangulation");
-    T0 := oneStarTriangulation(A, Fine => opts.Fine);
+randomStarFan = method(Options => {Steps => 100, Fine => true, RegularOnly => true})
+randomStarFan Matrix := Triangulation => opts -> A -> (
+    facets := starSetup(A, "randomStarFan");
+    T0 := oneStarFan(A, Fine => opts.Fine);
     if T0 === null then return null;
     fs := facets/set;
     isStarFan := T -> all(max T, t -> any(fs, f -> isSubset(t, f)));
@@ -1772,9 +1772,9 @@ doc ///
           TO (simplicialFans, Matrix),
           TO (oneSimplicialFan, Matrix),
           TO (randomSimplicialFan, Matrix),
-          TO (starTriangulations, Matrix),
-          TO (oneStarTriangulation, Matrix),
-          TO (randomStarTriangulation, Matrix),
+          TO (starFans, Matrix),
+          TO (oneStarFan, Matrix),
+          TO (randomStarFan, Matrix),
           TO (makeFine, Triangulation)
           }@
     Text
@@ -1822,10 +1822,10 @@ doc ///
           {TO (allTriangulations, Matrix), ": use ", TO triangulations, " or ", TO simplicialFans},
           {TO generateTriangulations, ": use ", TO triangulations, " with ", TT "Limit", ", or ", TO flipGraph},
           {TO regularFineTriangulation, ": use ", TO oneTriangulation, " with ", TT "Fine => true"},
-          {TO (regularFineStarTriangulation, Matrix), ": use ", TO oneStarTriangulation},
-          {TO (fineStarTriangulation, Matrix, List), ": use ", TO oneStarTriangulation},
+          {TO (regularFineStarTriangulation, Matrix), ": use ", TO oneStarFan},
+          {TO (fineStarTriangulation, Matrix, List), ": use ", TO oneStarFan},
           {TO (someTriangulation, Matrix), ": use ", TO oneSimplicialFan},
-          {TO (regularFineFanTriangulation, Matrix), ": use ", TO oneStarTriangulation},
+          {TO (regularFineFanTriangulation, Matrix), ": use ", TO oneStarFan},
           {TO (flips, Triangulation), ": use ", TO neighbors}
           }@
     Text
@@ -2303,7 +2303,7 @@ doc ///
   SeeAlso
     isFine
     refinesFaceFan
-    starTriangulations
+    starFans
     (isWellDefined, Triangulation)
 ///
 
@@ -2355,7 +2355,7 @@ doc ///
     the case for a triangulation of a point set.
   SeeAlso
     isStar
-    starTriangulations
+    starFans
     simplicialFans
     triangulation
 ///
@@ -2517,7 +2517,7 @@ doc ///
     oneTriangulation
     randomTriangulation
     simplicialFans
-    starTriangulations
+    starFans
     flipGraph
     isRegularTriangulation
     isFine
@@ -2584,7 +2584,7 @@ doc ///
     triangulations
     randomTriangulation
     oneSimplicialFan
-    oneStarTriangulation
+    oneStarFan
     makeFine
     isRegularTriangulation
     isFine
@@ -2645,59 +2645,61 @@ doc ///
     triangulations
     oneTriangulation
     randomSimplicialFan
-    starTriangulations
+    starFans
     refinesFaceFan
 ///
 
 doc ///
   Key
-    starTriangulations
-    (starTriangulations, Matrix)
-    [starTriangulations, Fine]
-    [starTriangulations, RegularOnly]
-    [starTriangulations, Limit]
-    oneStarTriangulation
-    (oneStarTriangulation, Matrix)
-    [oneStarTriangulation, Fine]
+    starFans
+    (starFans, Matrix)
+    [starFans, Fine]
+    [starFans, RegularOnly]
+    [starFans, Limit]
+    oneStarFan
+    (oneStarFan, Matrix)
+    [oneStarFan, Fine]
   Headline
-    the star triangulations of a point set and the origin, as fans
+    the star fans on given vectors: the fans of the star triangulations
   Usage
-    starTriangulations A
-    oneStarTriangulation A
+    starFans A
+    oneStarFan A
   Inputs
     A:Matrix
       over $\ZZ$ or $\QQ$, whose columns are nonzero points, with the
       origin in the interior of their convex hull
     Fine => Boolean
-      if {\tt true} (the default), only triangulations using every column
+      if {\tt true} (the default), only star fans using every column as a ray
     RegularOnly => Boolean
-      if {\tt true} (the default), only regular triangulations;
-      {\tt starTriangulations} only.  {\tt oneStarTriangulation} always
+      if {\tt true} (the default), only regular star fans;
+      {\tt starFans} only.  {\tt oneStarFan} always
       returns a regular one
     Limit => ZZ
       if given, at most this many
   Outputs
     :{List,Triangulation}
-      {\tt starTriangulations}: all such triangulations, as fans on $A$
-      (@TO Triangulation@s of the vector configuration $A$);
-      {\tt oneStarTriangulation}: one of them, or @TO null@ if there is none
+      {\tt starFans}: all such star fans, as @TO Triangulation@s of the
+      vector configuration $A$;
+      {\tt oneStarFan}: one of them, or @TO null@ if there is none
   Description
     Text
       A star triangulation of the point set $A \cup \{0\}$ is one in which
-      every simplex contains the origin.  It is returned as the fan of cones
-      over its boundary simplices: the origin is dropped, and the indices are
-      the column indices of $A$.  These fans are exactly the triangulations
-      of $A$ (as vectors) that refine the face fan of the convex hull, see
-      @TO refinesFaceFan@.  For the lattice points (other than the origin)
-      of a reflexive polytope, the fine regular star triangulations are the
-      FRSTs.
+      every simplex contains the origin.  Its star fan is the fan of cones
+      over its boundary simplices: the origin is dropped, and the indices
+      are the column indices of $A$.  The star fans are exactly the
+      simplicial fans on $A$ (the triangulations of $A$ as vectors) that
+      refine the face fan of the convex hull, see @TO refinesFaceFan@.  A
+      star fan is fine, or regular, exactly when its star triangulation is.
+      For the lattice points (other than the origin) of a reflexive
+      polytope, the fine regular star fans are the fans of the FRSTs (fine
+      regular star triangulations).
     Text
       With {\tt RegularOnly => true} (the default), or if {\tt Limit} is
-      given, {\tt starTriangulations} walks from
-      {\tt oneStarTriangulation A} along flips (see @TO neighbors@), keeping
-      only the star triangulations with the required properties.  The
-      regular star triangulations are connected by flips through regular
-      star triangulations, so without a {\tt Limit} the walk finds all of
+      given, {\tt starFans} walks from
+      {\tt oneStarFan A} along flips (see @TO neighbors@), keeping
+      only the star fans with the required properties.  The
+      regular star fans are connected by flips through regular
+      star fans, so without a {\tt Limit} the walk finds all of
       them.  (Non-regular ones need not be connected to the start in this
       way, so with {\tt RegularOnly => false} and a {\tt Limit} the walk
       may miss some.)  With {\tt RegularOnly => false} and no {\tt Limit}, it
@@ -2705,17 +2707,17 @@ doc ///
       and keeps the star triangulations; this can take much longer, since
       the star triangulations are often a small part of all triangulations.
     Text
-      {\tt oneStarTriangulation} takes the cones over the boundary simplices
+      {\tt oneStarFan} takes the cones over the boundary simplices
       of a regular fine triangulation of the points $A$
       (@TO oneTriangulation@); this fan is regular.
     Text
-      A column in the interior of the convex hull is in no star
-      triangulation, so with {\tt Fine => true} the answer is then empty.
+      A column in the interior of the convex hull is in no star fan, so
+      with {\tt Fine => true} the answer is then empty.
     Example
       C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
-      #starTriangulations C
-      #starTriangulations(C, RegularOnly => false)
-      T = oneStarTriangulation C
+      #starFans C
+      #starFans(C, RegularOnly => false)
+      T = oneStarFan C
       refinesFaceFan T
   Caveat
     It is an error if the origin is not in the interior of the convex hull
@@ -2724,7 +2726,7 @@ doc ///
   SeeAlso
     refinesFaceFan
     isStar
-    randomStarTriangulation
+    randomStarFan
     simplicialFans
     oneSimplicialFan
     triangulations
@@ -2744,11 +2746,11 @@ doc ///
     [randomSimplicialFan, Steps]
     [randomSimplicialFan, Fine]
     [randomSimplicialFan, RegularOnly]
-    randomStarTriangulation
-    (randomStarTriangulation, Matrix)
-    [randomStarTriangulation, Steps]
-    [randomStarTriangulation, Fine]
-    [randomStarTriangulation, RegularOnly]
+    randomStarFan
+    (randomStarFan, Matrix)
+    [randomStarFan, Steps]
+    [randomStarFan, Fine]
+    [randomStarFan, RegularOnly]
     Steps
   Headline
     a random triangulation, by a random walk of flips
@@ -2756,13 +2758,13 @@ doc ///
     randomTriangulation T0
     randomTriangulation A
     randomSimplicialFan A
-    randomStarTriangulation A
+    randomStarFan A
   Inputs
     T0:Triangulation
       where the walk starts
     A:Matrix
       the walk starts at @TO oneTriangulation@ {\tt A},
-      @TO oneSimplicialFan@ {\tt A}, or @TO oneStarTriangulation@ {\tt A}
+      @TO oneSimplicialFan@ {\tt A}, or @TO oneStarFan@ {\tt A}
       (with the same {\tt Fine} and {\tt Homogenize})
     Steps => ZZ
       the number of steps of the walk (default 100), including the steps
@@ -2771,7 +2773,7 @@ doc ///
       if {\tt true}, only flips that keep every column used.  Defaults:
       {\tt isFine T0} for {\tt randomTriangulation T0}, {\tt false} for
       {\tt randomTriangulation A}, {\tt true} for {\tt randomSimplicialFan}
-      and {\tt randomStarTriangulation}
+      and {\tt randomStarFan}
     RegularOnly => Boolean
       if {\tt true}, the walk stays among regular triangulations.  Default
       {\tt false} for {\tt randomTriangulation}, {\tt true} for the other two
@@ -2813,9 +2815,9 @@ doc ///
       (which has 46 fine regular star triangulations):
     Example
       C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
-      S = randomStarTriangulation C
+      S = randomStarFan C
       refinesFaceFan S and isRegularTriangulation S
-      #unique apply(50, i -> max randomStarTriangulation(C, Steps => 30))
+      #unique apply(50, i -> max randomStarFan(C, Steps => 30))
       randomSimplicialFan C
     Text
       The Metropolis test corrects a bias.  Let $C(T)$ be the number of
@@ -2835,7 +2837,7 @@ doc ///
   SeeAlso
     triangulations
     oneTriangulation
-    starTriangulations
+    starFans
     simplicialFans
     neighbors
 ///
@@ -3992,12 +3994,12 @@ doc ///
   Description
     Text
       This is a legacy function, kept so that existing code keeps working.
-      New code should use @TO oneStarTriangulation@: {\tt oneStarTriangulation A}
+      New code should use @TO oneStarFan@: {\tt oneStarFan A}
       gives the same triangulation (its defaults are {\tt Fine => true} and
       {\tt RegularOnly => true}).  Unlike this function, it is an error there if
       the origin is not in the interior of the convex hull of the columns, and
       the result is @TO null@ if a column lies in the interior (then
-      {\tt oneStarTriangulation(A, Fine => false)} gives what this function gives).
+      {\tt oneStarFan(A, Fine => false)} gives what this function gives).
     Text
       Implements the classical "star fan" construction:
     Text
@@ -4057,7 +4059,7 @@ doc ///
   Description
     Text
       This is a legacy function, kept so that existing code keeps working.
-      New code should use @TO oneStarTriangulation@, which gives the same
+      New code should use @TO oneStarFan@, which gives the same
       triangulation as a Triangulation of $A$ as a vector configuration (the
       origin is left out), instead of a list; the option {\tt ConeIndex} has no
       counterpart.
@@ -4068,7 +4070,7 @@ doc ///
     Example
       A = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1}}
       regularFineStarTriangulation A
-      T = oneStarTriangulation A
+      T = oneStarFan A
       sort apply(max T, s -> append(s, numcols A)) == regularFineStarTriangulation A
   Caveat
     Returns a {\tt List} of simplices, not a @TO Triangulation@.
@@ -4107,7 +4109,7 @@ doc ///
   Description
     Text
       This is a legacy function, kept so that existing code keeps working.
-      New code should use @TO oneStarTriangulation@ or @TO starTriangulations@ for
+      New code should use @TO oneStarFan@ or @TO starFans@ for
       star triangulations of a point set $A$ and the origin.  They return
       Triangulations of $A$ as a vector configuration (the origin is left out),
       not lists; the list this function returns, for a star triangulation $T$
@@ -4503,11 +4505,11 @@ TEST /// -- test of the same points, but now as vector configurations.
  assert member(t, fans)
  member(t, frst)
 
- stars = starTriangulations LP;
+ stars = starFans LP;
  #stars == 16
  assert(set stars === set frst)
 
- ts = oneStarTriangulation LP;
+ ts = oneStarFan LP;
  assert(ts == t)
  refinesFaceFan ts
  
@@ -4520,11 +4522,11 @@ TEST /// -- test of the same points, but now as vector configurations.
  assert(#tris2 == 741)
 
  select(tris2, isStar)
- ts = oneStarTriangulation LP
+ ts = oneStarFan LP
  ts == t
 
  fans = simplicialFans LP;
- T1 = starTriangulations(LP);
+ T1 = starFans(LP);
  # select(tris, refinesFaceFan) -- FAILS?
 
  elapsedTime fans2 = simplicialFans(LP, Limit => 1000);
@@ -5544,13 +5546,13 @@ TEST /// -- randomTriangulation: the walk is (nearly) uniform, and respects Fine
   -- fans and star triangulations: the vertices of a cube (46 fine regular
   -- star triangulations, which are also its fine regular fans)
   C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
-  Ss = apply(40, i -> randomStarTriangulation(C, Steps => 30))
+  Ss = apply(40, i -> randomStarFan(C, Steps => 30))
   assert all(Ss, S -> isWellDefined S and isFine S and refinesFaceFan S and isRegularTriangulation S)
   assert(#unique(Ss/max) > 15)
   Fs = apply(10, i -> randomSimplicialFan(C, Steps => 30))
   assert all(Fs, F -> isWellDefined F and isFine F and isRegularTriangulation F)
   -- no fine star triangulation: the column (1,0) is inside the convex hull
-  assert(randomStarTriangulation(transpose matrix {{2,0},{0,2},{-2,-2},{1,0}}) === null)
+  assert(randomStarFan(transpose matrix {{2,0},{0,2},{-2,-2},{1,0}}) === null)
 ///
 
 TEST /// -- flip data after a flip: updated from the parent's data, the same as from scratch
@@ -5794,7 +5796,7 @@ TEST /// -- regularities, wallRows, coneInteriorLatticePoints: regularity of man
           else all(r#1, y -> y >= 0) and any(r#1, y -> y > 0) and matrix {r#1} * A == 0))
 ///
 
-TEST /// -- simplicialFans, oneSimplicialFan, starTriangulations, oneStarTriangulation.
+TEST /// -- simplicialFans, oneSimplicialFan, starFans, oneStarFan.
   -- good(T, fine): T is a regular triangulation, and fine if asked.
   good = (T, fine) -> T =!= null and isWellDefined T and isRegularTriangulation T and (not fine or isFine T)
   -- simplicialFans is triangulations on the vector configuration (fine, regular by default).
@@ -5804,36 +5806,36 @@ TEST /// -- simplicialFans, oneSimplicialFan, starTriangulations, oneStarTriangu
   -- Star triangulations of the cube vertices and the origin, as fans: the same
   -- as the fans refining the face fan.  46 are regular (64 in all).
   C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
-  stars = starTriangulations C
+  stars = starFans C
   assert(#stars == 46)
   assert(set(stars/max) === set((select(simplicialFans C, refinesFaceFan))/max))
   assert all(stars, T -> refinesFaceFan T and isRegularTriangulation T and isFine T)
-  T = oneStarTriangulation C
+  T = oneStarFan C
   assert(good(T, true) and refinesFaceFan T)
-  -- With RegularOnly (the default), starTriangulations is a flip walk.
+  -- With RegularOnly (the default), starFans is a flip walk.
   -- Compare with topcom's regular triangulations of A + origin that are star.
   starViaTopcom = (A, fine) -> (
       n := numColumns A;
       A0 := A | matrix(ring A, toList(numRows A : {0}));
       set for T in triangulations(A0, Fine => fine, RegularOnly => true) list (
           if all(max T, s -> member(n, s)) then sort apply(max T, s -> delete(n, s)) else continue))
-  sameAsTopcom = (A, fine) -> set((starTriangulations(A, Fine => fine))/max) === starViaTopcom(A, fine)
+  sameAsTopcom = (A, fine) -> set((starFans(A, Fine => fine))/max) === starViaTopcom(A, fine)
   assert(sameAsTopcom(C, true) and sameAsTopcom(C, false))
   -- The 8 vertices of a reflexive 4-polytope (the first one at h11 = 6 in the
   -- Kreuzer-Skarke list; it has more lattice points): 22 fine ones.
   P = transpose matrix {{-1,-1,0,0},{-1,-1,1,0},{-1,1,-1,-1},{-1,1,-1,0},{0,-1,0,0},{1,-1,0,1},{1,0,1,1},{1,1,0,-1}}
-  assert(#starTriangulations P == 22 and sameAsTopcom(P, true) and sameAsTopcom(P, false))
+  assert(#starFans P == 22 and sameAsTopcom(P, true) and sameAsTopcom(P, false))
   -- The boundary of the 3 x 3 square: 16 star triangulations, 1 of them fine.
   S8 = transpose matrix {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}}
-  assert(#starTriangulations(S8, Fine => false, RegularOnly => false) == 16)
-  assert(#starTriangulations S8 == 1)
+  assert(#starFans(S8, Fine => false, RegularOnly => false) == 16)
+  assert(#starFans S8 == 1)
   -- A column in the interior of the convex hull is in no star triangulation.
   TC = transpose matrix {{2,2},{-2,2},{-2,-2},{2,-2},{1,0}}
-  assert(starTriangulations TC == {} and oneStarTriangulation TC === null)
-  assert good(oneStarTriangulation(TC, Fine => false), false)
+  assert(starFans TC == {} and oneStarFan TC === null)
+  assert good(oneStarFan(TC, Fine => false), false)
   -- The origin must be in the interior of the convex hull, and not a column.
-  assert try (starTriangulations transpose matrix {{1,0},{0,1},{1,1}}; false) else true
-  assert try (oneStarTriangulation transpose matrix {{1,0},{0,0},{0,1},{-1,-1}}; false) else true
+  assert try (starFans transpose matrix {{1,0},{0,1},{1,1}}; false) else true
+  assert try (oneStarFan transpose matrix {{1,0},{0,0},{0,1},{-1,-1}}; false) else true
 ///
 
 -*
@@ -5852,13 +5854,13 @@ TEST /// -- Limit: a flip walk instead of topcom's enumeration.
   assert sameAsTopcom(triangulations, A)
   assert sameAsTopcom(simplicialFans, F)
   S8 = transpose matrix {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}}
-  assert sameAsTopcom(starTriangulations, S8)
+  assert sameAsTopcom(starFans, S8)
   -- A small Limit: that many, with the requested properties.
   Ts = triangulations(A, Fine => true, RegularOnly => true, Limit => 4)
   assert(#Ts == 4 and all(Ts, T -> isWellDefined T and isFine T and isRegularTriangulation T))
   Ts = simplicialFans(F, Limit => 3)
   assert(#Ts == 3 and all(Ts, T -> isWellDefined T and isFine T and isRegularTriangulation T))
-  Ts = starTriangulations(C, Limit => 5)
+  Ts = starFans(C, Limit => 5)
   assert(#Ts == 5 and all(Ts, T -> refinesFaceFan T and isFine T and isRegularTriangulation T))
   assert(triangulations(A, Limit => 0) == {})
 ///
@@ -6050,7 +6052,7 @@ restart
   t3 = oneTriangulation(A, Homogenize => true, Fine => false);
     assert(isWellDefined t3)
 
-  t4 = oneStarTriangulation(A, Fine => true)
+  t4 = oneStarFan(A, Fine => true)
     isRegularTriangulation t4
 
   -- this should be all fan triangulations
@@ -6091,9 +6093,9 @@ restart
   assert(T6frst/max//sort === T5/max//sort)
 
   -- FRST's
-  elapsedTime T7 = starTriangulations(A); -- 7.2 sec
+  elapsedTime T7 = starFans(A); -- 7.2 sec
   assert(#T7 == 188)
-  elapsedTime T8 = starTriangulations(A, Fine => false); -- 11.2 sec
+  elapsedTime T8 = starFans(A, Fine => false); -- 11.2 sec
   #T8 == 435
 
   -- FRVT's
@@ -6108,12 +6110,12 @@ restart
   elapsedTime T11 = simplicialFans(A, Fine => false, Limit => 6000); -- 46.0 sec, now 38.0 sec
   #T11 == 5539
   
-  elapsedTime T12 = starTriangulations(A, Limit => 200); -- 1.2 sec
+  elapsedTime T12 = starFans(A, Limit => 200); -- 1.2 sec
   #T12 == 188
   T2/max//sort === T9/max//sort -- really slow... ?? THis is now messed up?
 
-  elapsedTime t = first starTriangulations(A, Limit => 1);
-  t//max//sort === (oneStarTriangulation A)//max//sort -- these don't need to be the same.
+  elapsedTime t = first starFans(A, Limit => 1);
+  t//max//sort === (oneStarFan A)//max//sort -- these don't need to be the same.
 
   -- functions from StringTorics which call stuff here.
   s1 = triangulation(rays Q, findOneFRST Q)
@@ -6147,10 +6149,10 @@ restart
     "flipGraph",
     
     "simplicialFans",
-    "starTriangulations",
+    "starFans",
 
     "oneTriangulation",
-    "oneStarTriangulation",    
+    "oneStarFan",    
     "oneSimplicialFan",
 
 

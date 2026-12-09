@@ -47,7 +47,7 @@ export {
     "isStar",
     "refinesFaceFan",
     "isFine",
-    "degreeMatrix",
+    "galeDual",
 
     "isRegularTriangulation",
     "regularTriangulationWeights",
@@ -57,7 +57,7 @@ export {
     "bistellarFlip",
     "flipCandidates",
     "flips",
-    "neighbors",
+    "flipNeighbors",
     "secondaryCone",
     "wallCircuits",
 
@@ -86,10 +86,11 @@ export {
     "regularFineFanTriangulation",-- of a vector configuration (non-acyclic, or acyclic).
     "someTriangulation",
     "fineStarTriangulation", -- don't really need this?
+    "neighbors",
 
     "ConeIndex",
     "Cones",
-    "DegreeMatrix",
+    "GaleDual",
     "Edges",
     "Steps"
     }
@@ -442,7 +443,7 @@ isWellDefined Triangulation := Boolean => T -> wellDefinedTriangulation(matrix T
 -- exact certificate either way.  If it cannot certify an answer (a numerical
 -- failure), we warn and use topcom instead.
 --
--- Coordinates.  We use no change of coordinates (no DegreeMatrix): let B
+-- Coordinates.  We use no change of coordinates (no GaleDual): let B
 -- be a simplex of T (its columns are a basis of the column space of M) and N
 -- the other columns.  Adding a linear function to w changes nothing, so we may
 -- take w_B = 0, and then z . w = z_N . w_N (each z is in ker M).  So T is
@@ -794,7 +795,7 @@ oneTriangulation Matrix := Triangulation => opts -> A -> (
                 -- pointed
                 if #R == numRows M then {toList(0 .. #R - 1)}
                 else topcomPlacing(MR, false))
-            else if (coneInteriorLatticePoint(-(transpose degreeMatrix MR)))#0 === true then (
+            else if (coneInteriorLatticePoint(-(transpose galeDual MR)))#0 === true then (
                 -- totally cyclic: cones over the boundary of a regular
                 -- triangulation of the convex hull of the columns
                 polyTri := topcomPlacing(MR, true);
@@ -1174,26 +1175,26 @@ regularities List := List => Ts -> (
             topcomIsRegularTriangulation Ts#i))
     )
 
--- Charge matrix Q of a configuration A: an integer matrix whose rows form
+-- Gale dual (charge matrix) Q of a configuration A: an integer matrix whose rows form
 -- a basis of ker A over ZZ.  Rows generate the lattice of linear relations
 -- on the columns of A.  In the GLSM/CY context the rows are the U(1)
 -- charges of the chiral fields.  Defined as transpose syz A; users who
 -- want a reduced basis (e.g., LLL) can compute it themselves and pass it
--- via DegreeMatrix => myQ to secondaryCone.
-degreeMatrix = method()
-degreeMatrix Matrix := Matrix => A -> A.cache#"degreeMatrix" ??= transpose syz A
-degreeMatrix Triangulation := Matrix => T -> degreeMatrix matrix T
+-- via GaleDual => myQ to secondaryCone.
+galeDual = method()
+galeDual Matrix := Matrix => A -> A.cache#"galeDual" ??= transpose syz A
+galeDual Triangulation := Matrix => T -> galeDual matrix T
 
 -- Secondary cone of a triangulation, returned as an integer inequality
 -- matrix M such that the secondary cone (modulo lineality) is
 --   { t in QQ^(N-d) : M * t >= 0 },
 -- where t = Q * w represents weights modulo the row span of A (the
--- lineality space).  By default Q = degreeMatrix(matrix T) (rows are a
--- basis of ker A); pass DegreeMatrix => myQ to use a different basis.
+-- lineality space).  By default Q = galeDual(matrix T) (rows are a
+-- basis of ker A); pass GaleDual => myQ to use a different basis.
 -- Each wall-circuit row z (length N, in ker A) is expressed as z = z' * Q
 -- with z' of length (N-d) (unique, as the rows of Q are independent); the rows
 -- of M are these z' (integers when the rows of Q are a basis of the lattice
--- ker A, as for degreeMatrix; otherwise each row is scaled by a positive
+-- ker A, as for galeDual; otherwise each row is scaled by a positive
 -- integer, which does not change the cone).
 -- (A, tri) is regular iff this cone has nonempty interior, which can be
 -- tested with rawConeInteriorPoint(raw -M).
@@ -1213,10 +1214,10 @@ qCoordinates(Matrix, Matrix, List) := Matrix => (M, Q, B) -> (
         (id_(QQ^(numcols M)))_N * inverse promote(Q_N, QQ))
     )
 
-secondaryCone = method(Options => {DegreeMatrix => null})
+secondaryCone = method(Options => {GaleDual => null})
 secondaryCone Triangulation := Matrix => opts -> T -> (
     M := matrix T;
-    Q := if opts.DegreeMatrix === null then degreeMatrix M else opts.DegreeMatrix;
+    Q := if opts.GaleDual === null then galeDual M else opts.GaleDual;
     wcs := wallCircuits T;
     if #wcs == 0 then return map(ZZ^0, ZZ^(numrows Q), 0);
     L := qCoordinates(M, Q, first max T);
@@ -1358,8 +1359,8 @@ flipCircuits(Triangulation, Boolean) := List => (T, fine) -> (
     else select(cs, z -> #z#0 >= 1 and #z#1 >= 1)
     )
 
-neighbors = method(Options => {Fine => true})
-neighbors Triangulation := List => opts -> T -> (
+flipNeighbors = method(Options => {Fine => true})
+flipNeighbors Triangulation := List => opts -> T -> (
     -- each element of the result is of the form:
     -- {circuit, triangulation}
     -- With Fine => true (default), only flips preserving the support (see
@@ -1374,7 +1375,7 @@ neighbors Triangulation := List => opts -> T -> (
 -- flipWalk(T0, fine, keep, limit): breadth-first search over the flip graph
 -- from T0, through the triangulations T with keep T (T0 is always kept); at
 -- most limit of them are returned.  fine: only support-preserving flips (see
--- neighbors).  'seen' records every triangulation encountered, kept or not,
+-- flipNeighbors).  'seen' records every triangulation encountered, kept or not,
 -- so that keep (e.g. a regularity test) is called once per triangulation.
 -- 'queue' is both the frontier and the result so far.
 flipWalk = (T0, fine, keep, limit) -> (
@@ -1385,7 +1386,7 @@ flipWalk = (T0, fine, keep, limit) -> (
     while nextIdx < #queue and #queue < limit do (
         cur := queue#nextIdx;
         nextIdx = nextIdx + 1;
-        -- the flips of cur, made one at a time (not all at once, as neighbors
+        -- the flips of cur, made one at a time (not all at once, as flipNeighbors
         -- does), so that we stop as soon as we have limit triangulations
         containing := simplicesContaining max cur;
         for c in flipCircuits(cur, fine) do (
@@ -1449,23 +1450,37 @@ randomTriangulation Matrix := Triangulation => opts -> A -> (
     randomTriangulation(T0, Steps => opts.Steps, Fine => fine, RegularOnly => opts.RegularOnly ?? true)
     )
 
-randomSimplicialFan = method(Options => {Steps => 100, Fine => true, RegularOnly => true})
+-- randomSimplicialFan A, randomStarFan A: start at oneSimplicialFan A or
+-- oneStarFan A (Fine and RegularOnly default to true).
+-- randomSimplicialFan T0, randomStarFan T0: continue a walk from T0 (Fine and
+-- RegularOnly default to isFine T0 and isRegularTriangulation T0), so that
+-- T = randomStarFan T, repeated, samples along one long walk.
+randomSimplicialFan = method(Options => {Steps => 100, Fine => null, RegularOnly => null})
 randomSimplicialFan Matrix := Triangulation => opts -> A -> (
-    T0 := oneSimplicialFan(A, Fine => opts.Fine);
+    T0 := oneSimplicialFan(A, Fine => opts.Fine ?? true);
     if T0 === null then return null;
-    keep := if opts.RegularOnly then T -> isRegularTriangulation T else T -> true;
-    randomWalk(T0, opts.Fine, keep, opts.Steps)
+    randomSimplicialFan(T0, Steps => opts.Steps, Fine => opts.Fine ?? true,
+        RegularOnly => opts.RegularOnly ?? true)
     )
+randomSimplicialFan Triangulation := Triangulation => opts -> T0 ->
+    randomTriangulation(T0, Steps => opts.Steps, Fine => opts.Fine, RegularOnly => opts.RegularOnly)
 
-randomStarFan = method(Options => {Steps => 100, Fine => true, RegularOnly => true})
+randomStarFan = method(Options => {Steps => 100, Fine => null, RegularOnly => null})
 randomStarFan Matrix := Triangulation => opts -> A -> (
-    facets := starSetup(A, "randomStarFan");
-    T0 := oneStarFan(A, Fine => opts.Fine);
+    starSetup(A, "randomStarFan");
+    T0 := oneStarFan(A, Fine => opts.Fine ?? true);
     if T0 === null then return null;
-    fs := facets/set;
-    isStarFan := T -> all(max T, t -> any(fs, f -> isSubset(t, f)));
-    keep := T -> isStarFan T and (not opts.RegularOnly or isRegularTriangulation T);
-    randomWalk(T0, opts.Fine, keep, opts.Steps)
+    randomStarFan(T0, Steps => opts.Steps, Fine => opts.Fine ?? true,
+        RegularOnly => opts.RegularOnly ?? true)
+    )
+randomStarFan Triangulation := Triangulation => opts -> T0 -> (
+    starSetup(matrix T0, "randomStarFan");  -- the origin is interior, no column is zero
+    if not refinesFaceFan T0 then
+        error "randomStarFan: expected a star fan (a fan refining the face fan of the convex hull of the columns)";
+    fine := opts.Fine ?? isFine T0;
+    regular := opts.RegularOnly ?? isRegularTriangulation T0;
+    keep := T -> refinesFaceFan T and (not regular or isRegularTriangulation T);
+    randomWalk(T0, fine, keep, opts.Steps)
     )
 
 -- Star fans and star triangulations.  A star fan F on A (a fan refining the
@@ -1560,7 +1575,7 @@ flipGraph Triangulation := HashTable => opts -> T0 -> (
         cur := queue#nextIdx;
         i := nextIdx;
         nextIdx = nextIdx + 1;
-        for cT1 in neighbors(cur, Fine => opts.Fine) do (
+        for cT1 in flipNeighbors(cur, Fine => opts.Fine) do (
             if #queue >= opts.Limit then break;
             (c, T1) := (cT1#0, cT1#1);
             if index#?T1 then (
@@ -1596,19 +1611,19 @@ flipGraph(Matrix, List) := HashTable => opts -> (A, tri) -> (
 
 -- Secondary fan: the flipGraph of the regular triangulations of A (only
 -- those with the support of the seed if Fine => true), augmented with each
--- triangulation's secondaryCone in a shared DegreeMatrix Q.  Returns a
+-- triangulation's secondaryCone in a shared GaleDual Q.  Returns a
 -- HashTable with keys
 --   Triangulations  -- list of regular triangulations of A
 --   Edges           -- list of (i, j, circuit) flips between them
 --   Cones           -- list of integer matrices, one per triangulation,
 --                      each giving the inequalities of the corresponding
 --                      secondary cone in coordinates of Q
---   DegreeMatrix    -- the Q used (so callers can lift t in (N-d)-coords
+--   GaleDual    -- the Q used (so callers can lift t in (N-d)-coords
 --                      back to weights w in N-coords via solve(Q, t))
 secondaryFan = method(Options => {
         Fine => false,
         Limit => infinity,
-        DegreeMatrix => null,
+        GaleDual => null,
         Strategy => Engine,
         Homogenize => true  -- Matrix form only
         })
@@ -1619,18 +1634,18 @@ secondaryFan Triangulation := HashTable => opts -> T -> (
         error "secondaryFan: expected a regular triangulation";
     if opts.Fine and not isFine T then
         error "secondaryFan: expected a fine triangulation, since Fine => true";
-    Q := if opts.DegreeMatrix === null then degreeMatrix T else opts.DegreeMatrix;
+    Q := if opts.GaleDual === null then galeDual T else opts.GaleDual;
     G := flipGraph(T,
         Limit => opts.Limit,
         RegularOnly => true,
         Fine => opts.Fine,
         Strategy => opts.Strategy);
-    cones := apply(G.Triangulations, Ti -> secondaryCone(Ti, DegreeMatrix => Q));
+    cones := apply(G.Triangulations, Ti -> secondaryCone(Ti, GaleDual => Q));
     hashTable {
         symbol Triangulations => G.Triangulations,
         symbol Edges          => G.Edges,
         symbol Cones          => cones,
-        symbol DegreeMatrix   => Q
+        symbol GaleDual   => Q
         }
     )
 secondaryFan Matrix := HashTable => opts -> A -> (
@@ -1659,6 +1674,11 @@ gkzVector = volumeVector
 -- new code (see the "Legacy functions" section of the doc node
 -- Triangulations, and the doc node of each, for what to use instead).
 --------------------------------------------------------------------
+
+-- neighbors: renamed flipNeighbors (Graphs and EdgeIdeals also export
+-- neighbors, so the name is not usable when they are loaded too).
+neighbors = method(Options => {Fine => true})
+neighbors Triangulation := List => opts -> T -> flipNeighbors(T, Fine => opts.Fine)
 
 -- XXX working on this 15 June 2022.
 -- Change all uses of fineStarTriangulation to return what?
@@ -1750,7 +1770,7 @@ regularFineTriangulation Triangulation := Triangulation => opts -> T0 -> (
     while nextIdx < #queue do (
         cur := queue#nextIdx;
         nextIdx = nextIdx + 1;
-        for cT1 in neighbors cur do (
+        for cT1 in flipNeighbors cur do (
             T1 := cT1#1;
             if seen#?T1 then continue;
             seen#T1 = true;
@@ -1847,13 +1867,28 @@ doc ///
       @UL {
           TO (triangulations, Matrix),
           TO (oneTriangulation, Matrix),
-          TO (randomTriangulation, Matrix),
+          TO (randomTriangulation, Matrix)
+          }@
+    Text
+      @DIV{HR{}}@
+    Text
+      @UL {
           TO (simplicialFans, Matrix),
           TO (oneSimplicialFan, Matrix),
-          TO (randomSimplicialFan, Matrix),
+          TO (randomSimplicialFan, Matrix)
+          }@
+    Text
+      @DIV{HR{}}@
+    Text
+      @UL {
           TO (starFans, Matrix),
           TO (oneStarFan, Matrix),
-          TO (randomStarFan, Matrix),
+          TO (randomStarFan, Matrix)
+          }@
+    Text
+      @DIV{HR{}}@
+    Text
+      @UL {
           TO (starFanToTriangulation, Triangulation),
           TO (makeFine, Triangulation)
           }@
@@ -1873,7 +1908,7 @@ doc ///
       @UL {
           TO (flipCandidates, Triangulation),
           TO (bistellarFlip, Triangulation, List),
-          TO (neighbors, Triangulation),
+          TO (flipNeighbors, Triangulation),
           TO (flipGraph, Triangulation),
           TO (secondaryFan, Triangulation),
           TO (secondaryCone, Triangulation),
@@ -1901,12 +1936,13 @@ doc ///
       @UL {
           {TO (allTriangulations, Matrix), ": use ", TO triangulations, " or ", TO simplicialFans},
           {TO generateTriangulations, ": use ", TO triangulations, " with ", TT "Limit", ", or ", TO flipGraph},
-          {TO regularFineTriangulation, ": use ", TO oneTriangulation, " with ", TT "Fine => true"},
+          {TO regularFineTriangulation, ": use ", TO oneTriangulation},
           {TO (regularFineStarTriangulation, Matrix), ": use ", TO oneStarFan},
           {TO (fineStarTriangulation, Matrix, List), ": use ", TO oneStarFan},
           {TO (someTriangulation, Matrix), ": use ", TO oneSimplicialFan},
           {TO (regularFineFanTriangulation, Matrix), ": use ", TO oneStarFan},
-          {TO (flips, Triangulation), ": use ", TO neighbors}
+          {TO (flips, Triangulation), ": use ", TO flipNeighbors},
+          {TO (neighbors, Triangulation), ": use ", TO flipNeighbors}
           }@
     Text
       @SUBSECTION "Chirotopes"@
@@ -1977,7 +2013,7 @@ doc ///
       nothing, so we may take $w = 0$ on the columns of the first simplex
       of $T$; with $Z$ the matrix of the rows $z$ restricted to the other
       columns, $T$ is regular iff $Z t > 0$ has a solution $t$.  No choice
-      of coordinates (no @TO degreeMatrix@) is needed.
+      of coordinates (no @TO galeDual@) is needed.
       A linear program decides this, and the answer
       is then checked exactly: an integer such point when the answer is yes,
       and a nonzero integer vector $y \ge 0$ with $y^T Z = 0$ when it is no.
@@ -2003,7 +2039,7 @@ doc ///
     (regularTriangulationWeights, Triangulation)
     secondaryCone
     "Topcom::topcomIsRegularTriangulation"
-    regularFineTriangulation
+    oneTriangulation
     (isWellDefined, Triangulation)
 ///
 
@@ -2020,13 +2056,14 @@ doc ///
       indices into $A$, and the outer list is sorted as well.
     Text
       Construct a {\tt Triangulation} with @TO triangulation@ from an
-      explicit matrix and list, or with @TO regularFineTriangulation@ from
-      just a matrix.  Inspect one with the accessors
+      explicit matrix and list, or from just a matrix with
+      @TO oneTriangulation@, @TO triangulations@, or the other functions
+      listed in @TO Triangulations@.  Inspect one with the accessors
       @TO (max, Triangulation)@, @TO (vectors, Triangulation)@, and
       @TO (matrix, Triangulation)@.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       max T
       matrix T
       vectors T
@@ -2038,7 +2075,8 @@ doc ///
       already a vector configuration.
   SeeAlso
     triangulation
-    regularFineTriangulation
+    oneTriangulation
+    triangulations
     (max, Triangulation)
     (vectors, Triangulation)
     (matrix, Triangulation)
@@ -2132,7 +2170,7 @@ doc ///
     (max, Triangulation)
     (vectors, Triangulation)
     (matrix, Triangulation)
-    regularFineTriangulation
+    oneTriangulation
     (isWellDefined, Triangulation)
 ///
 
@@ -2172,7 +2210,7 @@ doc ///
   SeeAlso
     oneTriangulation
     isFine
-    neighbors
+    flipNeighbors
 ///
 
 doc ///
@@ -2196,7 +2234,7 @@ doc ///
       identical {\tt max}.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       max T
   SeeAlso
     Triangulation
@@ -2225,7 +2263,7 @@ doc ///
       {\tt Homogenize => true}, each vector ends with a $1$.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       vectors T
   SeeAlso
     Triangulation
@@ -2254,7 +2292,7 @@ doc ///
       matrix passed to the constructor.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       matrix T
       numRows matrix T == numRows A + 1
   SeeAlso
@@ -2285,7 +2323,7 @@ doc ///
       actually form a triangulation, so use this method to confirm.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       isWellDefined T
   SeeAlso
     isRegularTriangulation
@@ -2324,7 +2362,7 @@ doc ///
       the relative boundary) unused.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      Ts = allTriangulations A;
+      Ts = triangulations(A, Fine => false);
       tally apply(Ts, isFine)
   Caveat
     This function does not check that {\tt tri} is a valid triangulation;
@@ -2373,7 +2411,7 @@ doc ///
       polytope into simplices all sharing the origin.
     Example
       A = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1},{0,0}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       max T
       isStar T
   Caveat
@@ -2425,10 +2463,9 @@ doc ///
       refinesFaceFan T1
       refinesFaceFan T2
     Text
-      The fan from @TO regularFineFanTriangulation@ always refines the
-      face fan.
+      A star fan (see @TO starFans@) always refines the face fan.
     Example
-      refinesFaceFan regularFineFanTriangulation A
+      refinesFaceFan oneStarFan A
   Caveat
     This function does not check that $T$ is a triangulation; see
     @TO (isWellDefined, Triangulation)@.  It is an error if the origin is
@@ -2492,7 +2529,7 @@ doc ///
       @TO "Topcom::topcomRegularTriangulationWeights"@.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       regularTriangulationWeights T
       isRegularTriangulation T
     Text
@@ -2506,7 +2543,7 @@ doc ///
   SeeAlso
     isRegularTriangulation
     secondaryCone
-    degreeMatrix
+    galeDual
     "Topcom::topcomRegularTriangulationWeights"
 ///
 
@@ -2681,14 +2718,10 @@ doc ///
     [simplicialFans, RegularOnly]
     [simplicialFans, ConnectedToRegular]
     [simplicialFans, Limit]
-    oneSimplicialFan
-    (oneSimplicialFan, Matrix)
-    [oneSimplicialFan, Fine]
   Headline
     the simplicial fans with rays among given vectors
   Usage
     simplicialFans A
-    oneSimplicialFan A
   Inputs
     A:Matrix
       over $\ZZ$ or $\QQ$, whose columns are the vectors
@@ -2696,39 +2729,66 @@ doc ///
       if {\tt true} (the default), only fans using every column as a ray
     RegularOnly => Boolean
       if {\tt true} (the default), only regular fans (for a complete fan:
-      the projective fans); {\tt simplicialFans} only.
-      {\tt oneSimplicialFan} always returns a regular fan
+      the projective fans)
     ConnectedToRegular => Boolean
       see @TO triangulations@
     Limit => ZZ
       if given, at most this many fans, found by a flip walk; see
       @TO triangulations@
   Outputs
-    :{List,Triangulation}
-      {\tt simplicialFans}: all such fans, as @TO Triangulation@s of the
-      vector configuration $A$; {\tt oneSimplicialFan}: one of them, or
-      @TO null@ if there is none
+    :List
+      of all such fans, as @TO Triangulation@s of the vector configuration $A$
   Description
     Text
       These are the triangulations of the vector configuration $A$:
       {\tt simplicialFans A} is
-      {\tt triangulations(A, Homogenize => false)},
-      and {\tt oneSimplicialFan A} is
-      {\tt oneTriangulation(A, Homogenize => false)}.  When
-      the origin is in the interior of the convex hull of the columns, the
-      fans are complete.
+      {\tt triangulations(A, Homogenize => false)}, with the same options.
+      When the origin is in the interior of the convex hull of the columns,
+      the fans are complete.
     Example
       F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
       #simplicialFans F
       #simplicialFans(F, Fine => false, RegularOnly => false)
+  SeeAlso
+    oneSimplicialFan
+    randomSimplicialFan
+    triangulations
+    starFans
+    refinesFaceFan
+///
+
+doc ///
+  Key
+    oneSimplicialFan
+    (oneSimplicialFan, Matrix)
+    [oneSimplicialFan, Fine]
+  Headline
+    one regular simplicial fan with rays among given vectors
+  Usage
+    oneSimplicialFan A
+  Inputs
+    A:Matrix
+      over $\ZZ$ or $\QQ$, whose columns are the vectors
+    Fine => Boolean
+      if {\tt true} (the default), the fan uses every column as a ray
+  Outputs
+    :Triangulation
+      a regular fan, as a triangulation of the vector configuration $A$, or
+      @TO null@ if there is none
+  Description
+    Text
+      This is {\tt oneTriangulation(A, Homogenize => false)}: see
+      @TO oneTriangulation@ for how it is computed.  The answer is always
+      regular.
+    Example
+      F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
       T = oneSimplicialFan F
       isWellDefined T and isRegularTriangulation T and isFine T
   SeeAlso
-    triangulations
-    oneTriangulation
+    simplicialFans
     randomSimplicialFan
-    starFans
-    refinesFaceFan
+    oneTriangulation
+    oneStarFan
 ///
 
 doc ///
@@ -2738,14 +2798,10 @@ doc ///
     [starFans, Fine]
     [starFans, RegularOnly]
     [starFans, Limit]
-    oneStarFan
-    (oneStarFan, Matrix)
-    [oneStarFan, Fine]
   Headline
     the star fans on given vectors: the fans of the star triangulations
   Usage
     starFans A
-    oneStarFan A
   Inputs
     A:Matrix
       over $\ZZ$ or $\QQ$, whose columns are nonzero points, with the
@@ -2753,16 +2809,13 @@ doc ///
     Fine => Boolean
       if {\tt true} (the default), only star fans using every column as a ray
     RegularOnly => Boolean
-      if {\tt true} (the default), only regular star fans;
-      {\tt starFans} only.  {\tt oneStarFan} always
-      returns a regular one
+      if {\tt true} (the default), only regular star fans
     Limit => ZZ
-      if given, at most this many
+      if given, at most this many star fans, found by a flip walk (see below)
   Outputs
-    :{List,Triangulation}
-      {\tt starFans}: all such star fans, as @TO Triangulation@s of the
-      vector configuration $A$;
-      {\tt oneStarFan}: one of them, or @TO null@ if there is none
+    :List
+      of all such star fans, as @TO Triangulation@s of the vector
+      configuration $A$
   Description
     Text
       A star triangulation of the point set $A \cup \{0\}$ is one in which
@@ -2778,7 +2831,7 @@ doc ///
     Text
       With {\tt RegularOnly => true} (the default), or if {\tt Limit} is
       given, {\tt starFans} walks from
-      {\tt oneStarFan A} along flips (see @TO neighbors@), keeping
+      {\tt oneStarFan A} along flips (see @TO flipNeighbors@), keeping
       only the star fans with the required properties.  The
       regular star fans are connected by flips through regular
       star fans, so without a {\tt Limit} the walk finds all of
@@ -2789,30 +2842,65 @@ doc ///
       and keeps the star triangulations; this can take much longer, since
       the star triangulations are often a small part of all triangulations.
     Text
-      {\tt oneStarFan} takes the cones over the boundary simplices
-      of a regular fine triangulation of the points $A$
-      (@TO oneTriangulation@); this fan is regular.
-    Text
       A column in the interior of the convex hull is in no star fan, so
       with {\tt Fine => true} the answer is then empty.
     Example
       C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
       #starFans C
       #starFans(C, RegularOnly => false)
-      T = oneStarFan C
-      refinesFaceFan T
   Caveat
     It is an error if the origin is not in the interior of the convex hull
     of the columns, or if a column is zero (the origin is added by the
     function).
   SeeAlso
+    oneStarFan
+    randomStarFan
     refinesFaceFan
     isStar
-    randomStarFan
     starFanToTriangulation
     simplicialFans
-    oneSimplicialFan
     triangulations
+///
+
+doc ///
+  Key
+    oneStarFan
+    (oneStarFan, Matrix)
+    [oneStarFan, Fine]
+  Headline
+    one regular star fan on given vectors
+  Usage
+    oneStarFan A
+  Inputs
+    A:Matrix
+      over $\ZZ$ or $\QQ$, whose columns are nonzero points, with the
+      origin in the interior of their convex hull
+    Fine => Boolean
+      if {\tt true} (the default), the star fan uses every column as a ray
+  Outputs
+    :Triangulation
+      a regular star fan, as a triangulation of the vector configuration
+      $A$, or @TO null@ if there is none
+  Description
+    Text
+      See @TO starFans@ for what a star fan is.  {\tt oneStarFan A} takes
+      the cones over the boundary simplices of a regular fine triangulation
+      of the points $A$ (@TO oneTriangulation@); this fan is regular.
+      With {\tt Fine => true}, the answer is @TO null@ if a column is in the
+      interior of the convex hull, since such a column is in no star fan.
+    Example
+      C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+      T = oneStarFan C
+      refinesFaceFan T and isRegularTriangulation T and isFine T
+  Caveat
+    It is an error if the origin is not in the interior of the convex hull
+    of the columns, or if a column is zero.
+  SeeAlso
+    starFans
+    randomStarFan
+    starFanToTriangulation
+    oneSimplicialFan
+    oneTriangulation
 ///
 
 doc ///
@@ -2909,56 +2997,43 @@ doc ///
     [randomTriangulation, Fine]
     [randomTriangulation, RegularOnly]
     [randomTriangulation, Homogenize]
-    randomSimplicialFan
-    (randomSimplicialFan, Matrix)
-    [randomSimplicialFan, Steps]
-    [randomSimplicialFan, Fine]
-    [randomSimplicialFan, RegularOnly]
-    randomStarFan
-    (randomStarFan, Matrix)
-    [randomStarFan, Steps]
-    [randomStarFan, Fine]
-    [randomStarFan, RegularOnly]
     Steps
   Headline
     a random triangulation, by a random walk of flips
   Usage
     randomTriangulation T0
     randomTriangulation A
-    randomSimplicialFan A
-    randomStarFan A
   Inputs
     T0:Triangulation
       where the walk starts
     A:Matrix
-      the walk starts at @TO oneTriangulation@ {\tt A},
-      @TO oneSimplicialFan@ {\tt A}, or @TO oneStarFan@ {\tt A}
-      (with the same {\tt Fine} and {\tt Homogenize})
+      the walk starts at @TO oneTriangulation@ {\tt A} (with the same
+      {\tt Fine} and {\tt Homogenize})
     Steps => ZZ
       the number of steps of the walk (default 100), including the steps
       where it stays where it is
     Fine => Boolean
       if {\tt true}, only flips that keep every column used.  Default
-      {\tt true}, except for {\tt randomTriangulation T0}, where it is
-      {\tt isFine T0}
+      {\tt true} for {\tt randomTriangulation A}, and {\tt isFine T0} for
+      {\tt randomTriangulation T0}
     RegularOnly => Boolean
       if {\tt true}, the walk stays among regular triangulations.  Default
-      {\tt true}, except for {\tt randomTriangulation T0}, where it is
-      whether {\tt T0} is regular
+      {\tt true} for {\tt randomTriangulation A}, and whether {\tt T0} is
+      regular for {\tt randomTriangulation T0}
     Homogenize => Boolean
       for {\tt randomTriangulation A}: whether the columns of $A$ are points
       (the default) or vectors; see @TO triangulation@
   Outputs
     :Triangulation
       where the walk ends, or @TO null@ if there is no starting
-      triangulation (as for the {\tt one*} functions)
+      triangulation
   Description
     Text
       At each step, one of the candidate circuits of the current
       triangulation $T$ (see @TO flipCandidates@) is chosen uniformly at
       random.  The walk moves to the triangulation $T_1$ obtained by
       flipping along it if the flip exists, if $T_1$ has the required
-      properties (fine, regular, star), and if a Metropolis test passes;
+      properties (fine, regular), and if a Metropolis test passes;
       otherwise it stays at $T$.
     Text
       The Metropolis test (explained at the end) makes the walk sample
@@ -2976,17 +3051,24 @@ doc ///
       setRandomSeed 1;
       A = transpose matrix {{0,0},{1,0},{0,1},{2,0},{0,2},{1,1},{2,1},{1,2}}
       T = randomTriangulation A
-      T' = randomTriangulation(T, Steps => 20)
-      isFine T'
+      isFine T and isRegularTriangulation T
     Text
-      For star triangulations and fans, here of the vertices of a cube
-      (which has 46 fine regular star triangulations):
+      Each call {\tt randomTriangulation A} starts again at
+      {\tt oneTriangulation A}, so calling it repeatedly gives walks of
+      {\tt Steps} steps from the same start.  On a large configuration,
+      these all stay near that start.  To get many random triangulations,
+      continue one walk instead: start with {\tt T = randomTriangulation A},
+      then repeat {\tt T = randomTriangulation T}.  The first few may still
+      be close to the start; after that they are spread over all of them.
+      Give any options at each call: by default {\tt Fine} and
+      {\tt RegularOnly} come from {\tt T}, so a walk with
+      {\tt Fine => false} given only at the start stays among the fine
+      triangulations once it reaches one.
     Example
-      C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
-      S = randomStarFan C
-      refinesFaceFan S and isRegularTriangulation S
-      #unique apply(50, i -> max randomStarFan(C, Steps => 30))
-      randomSimplicialFan C
+      T = randomTriangulation A;
+      Ts = for i from 1 to 20 list (T = randomTriangulation(T, Steps => 10));
+      #unique(Ts/max)
+      #triangulations A
     Text
       The Metropolis test corrects a bias.  Let $C(T)$ be the number of
       candidate circuits of $T$.  Without the test, the walk would move from
@@ -3005,9 +3087,138 @@ doc ///
   SeeAlso
     triangulations
     oneTriangulation
-    starFans
+    randomSimplicialFan
+    randomStarFan
+    flipNeighbors
+///
+
+doc ///
+  Key
+    randomSimplicialFan
+    (randomSimplicialFan, Matrix)
+    (randomSimplicialFan, Triangulation)
+    [randomSimplicialFan, Steps]
+    [randomSimplicialFan, Fine]
+    [randomSimplicialFan, RegularOnly]
+  Headline
+    a random simplicial fan, by a random walk of flips
+  Usage
+    randomSimplicialFan A
+    randomSimplicialFan T0
+  Inputs
+    A:Matrix
+      the walk starts at @TO oneSimplicialFan@ {\tt A} (with the same
+      {\tt Fine})
+    T0:Triangulation
+      where the walk starts
+    Steps => ZZ
+      the number of steps of the walk (default 100), including the steps
+      where it stays where it is; see @TO randomTriangulation@
+    Fine => Boolean
+      if {\tt true}, the walk stays among fans using every column as a ray.
+      Default {\tt true} for {\tt randomSimplicialFan A}, and
+      {\tt isFine T0} for {\tt randomSimplicialFan T0}
+    RegularOnly => Boolean
+      if {\tt true}, the walk stays among regular fans.  Default {\tt true}
+      for {\tt randomSimplicialFan A}, and whether {\tt T0} is regular for
+      {\tt randomSimplicialFan T0}
+  Outputs
+    :Triangulation
+      where the walk ends, or @TO null@ if there is no starting fan
+  Description
+    Text
+      This is @TO randomTriangulation@ for the vector configuration $A$:
+      {\tt randomSimplicialFan A} is
+      {\tt randomTriangulation(A, Homogenize => false)}, and
+      {\tt randomSimplicialFan T0} is {\tt randomTriangulation T0}.  See
+      @TO randomTriangulation@ for how the walk works.
+    Text
+      Each call {\tt randomSimplicialFan A} starts again at
+      {\tt oneSimplicialFan A}.  To get many random fans, continue one walk:
+      start with {\tt T = randomSimplicialFan A}, then repeat
+      {\tt T = randomSimplicialFan T}, giving any options at each call
+      (see @TO randomTriangulation@).
+    Example
+      setRandomSeed 1;
+      F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
+      T = randomSimplicialFan F;
+      Ts = for i from 1 to 20 list (T = randomSimplicialFan(T, Steps => 10));
+      #unique(Ts/max)
+      #simplicialFans F
+  SeeAlso
     simplicialFans
-    neighbors
+    oneSimplicialFan
+    randomTriangulation
+    randomStarFan
+///
+
+doc ///
+  Key
+    randomStarFan
+    (randomStarFan, Matrix)
+    (randomStarFan, Triangulation)
+    [randomStarFan, Steps]
+    [randomStarFan, Fine]
+    [randomStarFan, RegularOnly]
+  Headline
+    a random star fan, by a random walk of flips
+  Usage
+    randomStarFan A
+    randomStarFan T0
+  Inputs
+    A:Matrix
+      over $\ZZ$ or $\QQ$, whose columns are nonzero points, with the
+      origin in the interior of their convex hull; the walk starts at
+      @TO oneStarFan@ {\tt A} (with the same {\tt Fine})
+    T0:Triangulation
+      a star fan, where the walk starts
+    Steps => ZZ
+      the number of steps of the walk (default 100), including the steps
+      where it stays where it is; see @TO randomTriangulation@
+    Fine => Boolean
+      if {\tt true}, the walk stays among star fans using every column as a
+      ray.  Default {\tt true} for {\tt randomStarFan A}, and
+      {\tt isFine T0} for {\tt randomStarFan T0}
+    RegularOnly => Boolean
+      if {\tt true}, the walk stays among regular star fans.  Default
+      {\tt true} for {\tt randomStarFan A}, and whether {\tt T0} is
+      regular for {\tt randomStarFan T0}
+  Outputs
+    :Triangulation
+      where the walk ends, or @TO null@ if there is no starting star fan
+  Description
+    Text
+      The walk is the one of @TO randomTriangulation@, except that it only
+      moves to star fans (see @TO starFans@).
+      {\tt randomTriangulation T0} would not do this: starting at a star
+      fan, it can walk to fans that are not star fans.
+    Text
+      Each call {\tt randomStarFan A} starts again at {\tt oneStarFan A},
+      so calling it repeatedly gives walks of {\tt Steps} steps from the
+      same start.  On a large configuration, these all stay near that
+      start.  To get many random star fans, continue one walk instead:
+      start with {\tt T = randomStarFan A}, then repeat
+      {\tt T = randomStarFan T}.  The first few may still be close to the
+      start; after that they are spread over all of them.  Give any
+      options at each call: by default {\tt Fine} and {\tt RegularOnly}
+      come from {\tt T} (see @TO randomTriangulation@).
+    Example
+      setRandomSeed 1;
+      C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+      T = randomStarFan C
+      Ts = for i from 1 to 20 list (T = randomStarFan(T, Steps => 10));
+      all(Ts, refinesFaceFan)
+      #unique(Ts/max)
+      #starFans C
+  Caveat
+    It is an error if the origin is not in the interior of the convex hull
+    of the columns, if a column is zero, or if {\tt T0} is not a star fan.
+  SeeAlso
+    starFans
+    oneStarFan
+    randomTriangulation
+    randomSimplicialFan
+    refinesFaceFan
 ///
 
 doc ///
@@ -3045,7 +3256,7 @@ doc ///
       present -- the flip is undefined and this returns @TO null@.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       cs = flipCandidates T
       T' = bistellarFlip(T, cs#0)
       max T'
@@ -3058,7 +3269,7 @@ doc ///
   SeeAlso
     flipCandidates
     wallCircuits
-    neighbors
+    flipNeighbors
     flipGraph
 ///
 
@@ -3110,17 +3321,17 @@ doc ///
       but not all candidates yield a valid flip in $T$; see @TO bistellarFlip@.
       In contrast, @TO "Topcom::orientedCircuits"@ returns {\it all} circuits
       of the underlying point configuration (most of which are not supported
-      on walls of $T$), and @TO flips@ -- a wrapper around
-      @TO "Topcom::topcomFlips"@ -- returns only those circuits that are
-      actually flippable in $T$.
+      on walls of $T$), and @TO flipNeighbors@ returns only the circuits
+      that are actually flippable in $T$, with the triangulations the flips
+      give.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       flipCandidates T
   SeeAlso
     bistellarFlip
     wallCircuits
-    neighbors
+    flipNeighbors
     "Topcom::orientedCircuits"
 ///
 
@@ -3181,7 +3392,7 @@ doc ///
       yet the inequality still holds.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       netList wallCircuits T
   SeeAlso
     flipCandidates
@@ -3190,14 +3401,14 @@ doc ///
 
 doc ///
   Key
-    degreeMatrix
-    (degreeMatrix, Matrix)
-    (degreeMatrix, Triangulation)
+    galeDual
+    (galeDual, Matrix)
+    (galeDual, Triangulation)
   Headline
-    charge matrix Q whose rows generate ker A
+    the Gale dual: a matrix whose rows are a basis of the linear relations among the columns
   Usage
-    Q = degreeMatrix A
-    Q = degreeMatrix T
+    Q = galeDual A
+    Q = galeDual T
   Inputs
     A:Matrix
       a $d \times N$ integer configuration matrix
@@ -3208,14 +3419,16 @@ doc ///
       $\mathbb{Z}$-basis of $\ker A$
   Description
     Text
-      The charge matrix is computed as {\tt transpose syz A}.  In the
-      GLSM/Calabi-Yau context the rows of $Q$ are the U(1) charges of
+      The matrix $Q$ is computed as {\tt transpose syz A}.  Its columns
+      are a Gale dual (Gale transform) of the columns of $A$: the $i$-th
+      column of $Q$ is the Gale vector of the $i$-th column of $A$.  In the
+      GLSM/Calabi-Yau context, $Q$ is the charge matrix: the rows of $Q$ are the U(1) charges of
       the chiral fields under the gauge symmetries.  Mathematically,
       $Q$ provides explicit coordinates on the quotient
       $\mathbb{R}^N / \mathrm{rowspan}(A)$, which is where the secondary
       cone naturally lives.
     Text
-      For $T = $ {\tt triangulation(A, tri)}, {\tt degreeMatrix T} uses
+      For $T = $ {\tt triangulation(A, tri)}, {\tt galeDual T} uses
       the stored configuration matrix {\tt matrix T} (which is $A$
       auto-homogenized to one extra row of $1$'s when $A$ was supplied
       as a point set).  It is computed once and stored with that matrix,
@@ -3226,11 +3439,11 @@ doc ///
       Users who want a reduced basis (for instance, an LLL-reduced one
       with smaller integer entries) can compute it themselves from
       {\tt syz A} and pass it to @TO secondaryCone@ via the
-      {\tt DegreeMatrix} option.
+      {\tt GaleDual} option.
     Example
       A = transpose matrix {{0,0},{1,0},{0,1},{1,1}}
       T = triangulation(A, {{0,1,3},{0,2,3}})
-      degreeMatrix T
+      galeDual T
   SeeAlso
     secondaryCone
     "syz"
@@ -3241,8 +3454,8 @@ doc ///
     secondaryCone
     (secondaryCone, Triangulation)
     (secondaryCone, Matrix, List)
-    [secondaryCone, DegreeMatrix]
-    DegreeMatrix
+    [secondaryCone, GaleDual]
+    GaleDual
   Headline
     secondary cone of a triangulation, in charge-lattice coordinates
   Usage
@@ -3254,10 +3467,10 @@ doc ///
       whose columns are the points or vectors of the configuration
     tri:List
       a triangulation of the columns of $A$
-    DegreeMatrix => Matrix
+    GaleDual => Matrix
       an integer matrix $Q$ whose rows are a basis of $\ker A$, giving the
       coordinates $t = Q w$ in which the cone is written.  Defaults to
-      @TO degreeMatrix@ {\tt T} (i.e., {\tt transpose syz A}), which is
+      @TO galeDual@ {\tt T} (i.e., {\tt transpose syz A}), which is
       computed once per matrix and stored with it: all triangulations made
       with the same matrix (for example those returned by
       @TO triangulations@ or @TO flipGraph@) get the same $Q$, so their
@@ -3290,7 +3503,7 @@ doc ///
       $z'$ with $z = z' Q$ is the reduced inequality, since
       $z \cdot w = z' \cdot (Q w)$.  The rows of $M$ are these $z'$.  They
       are integers when the rows of $Q$ are a basis of the lattice of
-      relations (as for @TO degreeMatrix@); otherwise each row is scaled
+      relations (as for @TO galeDual@); otherwise each row is scaled
       by a positive integer, which does not change the cone.
     Text
       The triangulation is regular iff this cone has nonempty interior in
@@ -3316,10 +3529,10 @@ doc ///
       V = transpose matrix {{1,1,1,1},{0,1,1,1},{1,0,1,1},{1,1,0,1},{0,0,1,1},{0,1,0,1},{1,0,0,1},{0,0,0,1}}
       Tv = triangulation(V, {{0,1,2,3},{1,2,3,4},{1,3,4,5},{2,3,4,6},{3,4,5,6},{4,5,6,7}})
       M = secondaryCone Tv
-      Q = degreeMatrix Tv
+      Q = galeDual Tv
       M * Q * (transpose matrix {regularTriangulationWeights Tv})
   SeeAlso
-    degreeMatrix
+    galeDual
     wallCircuits
     isRegularTriangulation
     regularTriangulationWeights
@@ -3327,13 +3540,13 @@ doc ///
 
 doc ///
   Key
-    neighbors
-    (neighbors, Triangulation)
-    [neighbors, Fine]
+    flipNeighbors
+    (flipNeighbors, Triangulation)
+    [flipNeighbors, Fine]
   Headline
     triangulations adjacent to a given one in the bistellar-flip graph
   Usage
-    neighbors T
+    flipNeighbors T
   Inputs
     T:Triangulation
     Fine => Boolean
@@ -3351,18 +3564,18 @@ doc ///
       {\tt Fine => false}, flips that drop a vertex from the support
       (or, less commonly, add one) are also considered.
     Text
-      This is the building block used by @TO generateTriangulations@ and
-      @TO flipGraph@ to walk the bistellar-flip graph.
+      This is the building block used by @TO flipGraph@ and
+      @TO secondaryFan@ to walk the bistellar-flip graph.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
-      ns = neighbors T
+      T = oneTriangulation A
+      ns = flipNeighbors T
       #ns
       first ns
     Text
       With {\tt Fine => false}, support-changing flips are included:
     Example
-      #neighbors(T, Fine => false)
+      #flipNeighbors(T, Fine => false)
   SeeAlso
     bistellarFlip
     flipCandidates
@@ -3428,23 +3641,22 @@ doc ///
       between them.  Each undirected edge is recorded once, when discovered
       from its lower-indexed endpoint.
     Text
-      This is the edge-aware companion of @TO generateTriangulations@, which
-      returns the same triangulations but discards the connectivity.
+      It walks the flip graph as @TO triangulations@ with a {\tt Limit}
+      does, but also records the edges.
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       G = flipGraph T
       #G.Triangulations
       #G.Edges
       first G.Edges
   Caveat
-    Like @TO generateTriangulations@, this function is implemented in the
-    top-level Macaulay2 language and is much slower than the topcom-based
-    @TO allTriangulations@.  It does, however, expose the flip-graph
-    structure that {\tt allTriangulations} discards, and it accepts a
+    This function is written in the Macaulay2 language, and is much slower
+    than @TO triangulations@ without a {\tt Limit}, which uses topcom.  It
+    does, however, give the edges of the flip graph, and it accepts a
     {\tt Limit} for incremental exploration.
   SeeAlso
-    neighbors
+    flipNeighbors
     bistellarFlip
     triangulations
     randomTriangulation
@@ -3458,7 +3670,7 @@ doc ///
     (secondaryFan, Matrix)
     [secondaryFan, Fine]
     [secondaryFan, Limit]
-    [secondaryFan, DegreeMatrix]
+    [secondaryFan, GaleDual]
     [secondaryFan, Strategy]
     [secondaryFan, Homogenize]
     Cones
@@ -3484,9 +3696,9 @@ doc ///
       where every point is used
     Limit => ZZ
       maximum number of triangulations to enumerate (default {\tt infinity})
-    DegreeMatrix => Matrix
+    GaleDual => Matrix
       shared charge matrix $Q$ (rows a basis of $\ker A$); defaults to
-      {\tt degreeMatrix T}.  Every cone in the result is expressed in
+      {\tt galeDual T}.  Every cone in the result is expressed in
       this Q's coordinates, so cones are directly comparable.  Give your
       own $Q$ to write the cones in a basis of your choice.
     Strategy => Symbol
@@ -3500,7 +3712,7 @@ doc ///
   Outputs
     F:HashTable
       with keys {\tt Triangulations}, {\tt Edges}, {\tt Cones},
-      {\tt DegreeMatrix}: see Description
+      {\tt GaleDual}: see Description
   Description
     Text
       The secondary fan of a configuration $A$ (its columns are points, or
@@ -3512,8 +3724,8 @@ doc ///
 
       This function walks over bistellar flips, starting at a regular
       triangulation and passing only through regular ones, and computes the
-      cone of each triangulation found, all in the coordinates of one degree
-      matrix $Q$.  The cones cover the support of the secondary fan: the whole
+      cone of each triangulation found, all in the coordinates of one Gale
+      dual $Q$ (see @TO galeDual@).  The cones cover the support of the secondary fan: the whole
       space for a point set, and the pointed cone spanned by the columns of
       $Q$ for a complete fan (vectors whose positive span is the whole space).
       With {\tt Fine => true}, only the cones of the fine regular
@@ -3524,7 +3736,7 @@ doc ///
       F = secondaryFan A
       # F.Triangulations
       # F.Edges
-      F.DegreeMatrix
+      F.GaleDual
       first F.Cones
       # (secondaryFan(A, Fine => true)).Triangulations
     Text
@@ -3551,7 +3763,7 @@ doc ///
       $t$ with {\tt (F.Cones#i) * t} $\ge 0$, where $t = Q w$ for a height
       vector $w$ (one entry per column of $A$).
 
-      $\bullet$ {\tt DegreeMatrix}: the integer matrix $Q$ used for all the
+      $\bullet$ {\tt GaleDual}: the integer matrix $Q$ used for all the
       cones; {\tt solve(Q, t)} gives a height vector $w$ with $Q w = t$.
   Caveat
     The rows of each cone matrix may include redundant inequalities (see
@@ -3560,7 +3772,7 @@ doc ///
   SeeAlso
     flipGraph
     secondaryCone
-    degreeMatrix
+    galeDual
     isRegularTriangulation
     "Topcom::topcomIsRegularTriangulation"
 ///
@@ -3628,7 +3840,7 @@ doc ///
       regarded as a point configuration:
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
+      T = oneTriangulation A
       volumeVector T
     Text
       Example: the rays of the fan of $\mathbb{P}^1 \times \mathbb{P}^1$,
@@ -4341,11 +4553,11 @@ doc ///
   Description
     Text
       This is a legacy function, kept so that existing code keeps working.
-      New code should use @TO neighbors@: the circuits {\tt (neighbors(T, Fine => false))/first}
+      New code should use @TO flipNeighbors@: the circuits {\tt (flipNeighbors(T, Fine => false))/first}
       are those of {\tt flips(T, RegularOnly => false)} (the two sides can be in
-      the other order), and {\tt neighbors} also gives the triangulations after
+      the other order), and {\tt flipNeighbors} also gives the triangulations after
       each flip.  Note that {\tt Fine} is {\tt true} by default in
-      {\tt neighbors}: then only the flips keeping the support are given.
+      {\tt flipNeighbors}: then only the flips keeping the support are given.
     Text
       This is a thin wrapper around @TO "Topcom::topcomFlips"@.  Unlike
       @TO flipCandidates@, which returns every circuit on a codim-2 wall
@@ -4364,8 +4576,40 @@ doc ///
   SeeAlso
     flipCandidates
     bistellarFlip
-    neighbors
+    flipNeighbors
     "Topcom::topcomFlips"
+///
+
+doc ///
+  Key
+    neighbors
+    (neighbors, Triangulation)
+    [neighbors, Fine]
+  Headline
+    the triangulations one flip away (legacy name of flipNeighbors)
+  Usage
+    neighbors T
+  Inputs
+    T:Triangulation
+    Fine => Boolean
+      if {\tt true} (the default), only flips that keep the support of $T$
+  Outputs
+    :List
+      the same as {\tt flipNeighbors T}
+  Description
+    Text
+      This is a legacy function, kept so that existing code keeps working.
+      New code should use @TO flipNeighbors@, which is the same function
+      under a new name.  The packages {\tt Graphs} and {\tt EdgeIdeals}
+      also export a function {\tt neighbors}; when one of them is loaded
+      after this package, {\tt neighbors T} no longer refers to this
+      function, while {\tt flipNeighbors T} still does.
+    Example
+      A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+      T = oneTriangulation A
+      neighbors T == flipNeighbors T
+  SeeAlso
+    flipNeighbors
 ///
 
 -*
@@ -4771,7 +5015,7 @@ TEST ///
   bistellarFlip(tri, possibles#2) -- null
   bistellarFlip(tri, possibles#3) -- null
 
-  neighbors tri
+  flipNeighbors tri
   nbors = possibles/(c -> c => bistellarFlip(tri, c))
   24 * gkzVector tri
   for t in nbors list if last t === null then continue else {t, gkzVector last t}
@@ -4870,14 +5114,14 @@ TEST ///
   assert topcomIsTriangulation(A, T)
 
   -- also check Topcom's code...
-  neighbors triangulation(A, T) -- not unpacked... TODO: need to understand and document what this gives
+  flipNeighbors triangulation(A, T) -- not unpacked... TODO: need to understand and document what this gives
 
   --A1 = A || splice matrix{{numColumns A: 1}}
   --A1 = augment A
   A1 = A || matrix{{numcols A: 1}}
   --volumeVector(A, T) -- need to homogenize A? at bottom or at top?
   volumeVector(A1, T) -- need to homogenize A? at bottom or at top?
-  neighbors triangulation(A1, T)
+  flipNeighbors triangulation(A1, T)
   --regularFineStarTriangulation A1 -- this one fails
   regularFineStarTriangulation A -- this one works
   
@@ -5014,11 +5258,11 @@ TEST ///
   T = regularFineTriangulation LP
 
   T = {T}
-  T1 = T/neighbors/(t -> t/last)//flatten
+  T1 = T/flipNeighbors/(t -> t/last)//flatten
   T1/gkzVector
 
   #T1
-  T2 = T1/(t -> neighbors t)//flatten/last//unique;
+  T2 = T1/(t -> flipNeighbors t)//flatten/last//unique;
   T2/gkzVector//matrix
   T1 = T2;
   
@@ -5059,7 +5303,7 @@ assert(M1 == -M2);
 
 -- Sign canary: regularTriangulationWeights, projected to charge-lattice
 -- coordinates t = Q*w, lands in the closed reduced cone.
-Q1 = degreeMatrix T1;
+Q1 = galeDual T1;
 t1 = Q1 * (transpose matrix {regularTriangulationWeights T1});
 t2 = Q1 * (transpose matrix {regularTriangulationWeights T2});
 assert all(flatten entries (M1 * t1), x -> x >= 0);
@@ -5106,7 +5350,7 @@ TEST ///
   -- (a) weights reproduce the triangulation, and
   assert(sort(regularSubdivision(matrix T, matrix{w})/sort) === sort((max T)/sort))
   -- (b) weights land strictly inside the secondary cone.
-  M = secondaryCone T; Q = degreeMatrix T;
+  M = secondaryCone T; Q = galeDual T;
   assert all(flatten entries (M * (Q * transpose matrix{w})), x -> x > 0)
   -- (c) the fix adds inequalities beyond the single codim-2 wall.
   assert(#wallCircuits T > 1)
@@ -5133,7 +5377,7 @@ P = polar convexHull matrix tope;
 A = matrix {select(latticePoints P, x -> x != 0)};
 t0 = regularFineTriangulation(A, Homogenize => false);
 M = secondaryCone t0;
-Q = degreeMatrix t0;
+Q = galeDual t0;
 w = transpose matrix {regularTriangulationWeights t0};
 assert all(flatten entries (M * (Q * w)), x -> x >= 0);
 -- At least one totally cyclic wall exists in this example.
@@ -5242,7 +5486,7 @@ V = transpose matrix {{1,1,1,1},{0,1,1,1},{1,0,1,1},{1,1,0,1},{0,0,1,1},{0,1,0,1
 Tv = triangulation(V, {{0,1,2,3},{1,2,3,4},{1,3,4,5},{2,3,4,6},{3,4,5,6},{4,5,6,7}})
 wv = regularTriangulationWeights(Tv, Strategy => Engine)
 assert all(wv, x -> instance(x, ZZ))
-assert all(flatten entries (secondaryCone Tv * (degreeMatrix Tv * transpose matrix {wv})), x -> x > 0)
+assert all(flatten entries (secondaryCone Tv * (galeDual Tv * transpose matrix {wv})), x -> x > 0)
 
 -- A single simplex has no walls: regular, with zero weights.
 T1 = triangulation(transpose matrix {{0,0},{1,0},{0,1}}, {{0,1,2}})
@@ -5264,9 +5508,9 @@ Feng = secondaryFan(A, Strategy => Engine)
 Ftc  = secondaryFan(A, Strategy => Topcom)
 assert(set Feng.Triangulations === set Ftc.Triangulations)
 assert(# Feng.Edges == # Ftc.Edges)
-assert(Feng.DegreeMatrix == Ftc.DegreeMatrix)
+assert(Feng.GaleDual == Ftc.GaleDual)
 -- Each cone has the same column count (= numrows Q), since Q is shared.
-nQ = numrows Feng.DegreeMatrix
+nQ = numrows Feng.GaleDual
 assert all(Feng.Cones, M -> numcols M == nQ)
 -- Every cone is full-dim (interior point exists).
 assert all(Feng.Cones, M -> (coneInteriorLatticePoint(-M))#0 === true)
@@ -5283,7 +5527,7 @@ assert(#Ffine.Triangulations < #Ftc.Triangulations)
 
 -- The full fan is complete with no overlaps: each weight vector lies in some
 -- closed cone, and in at most one open cone.  (Points are in Q-coordinates.)
-Q = Ftc.DegreeMatrix
+Q = Ftc.GaleDual
 inClosed = (M, t) -> all(flatten entries (M * t), x -> x >= 0)
 inOpen = (M, t) -> all(flatten entries (M * t), x -> x > 0)
 setRandomSeed 0
@@ -5305,7 +5549,7 @@ TEST /// -- secondaryFan of a complete fan (Homogenize => false), and starts tha
   -- The support is the cone spanned by the columns of Q: a point Q * lambda
   -- (lambda > 0, random, so not on a wall) is in exactly one open cone, and a
   -- point -Q * lambda is in no closed cone.
-  Q = F.DegreeMatrix
+  Q = F.GaleDual
   setRandomSeed 1
   inside = for k to 49 list Q * transpose matrix {for i to 6 list random(1, 10^9)}
   outside = for k to 19 list -(Q * transpose matrix {for i to 6 list random(1, 10^9)})
@@ -5374,7 +5618,7 @@ TEST /// -- wallCircuits with degenerate codim-2 walls (circuit < d+1).
   -- one row per distinct circuit, one column per charge basis vector.
   -- Here d=4, N=8, so the cone lives in R^(8-4) = R^4.
   M = secondaryCone tri
-  Q = degreeMatrix tri
+  Q = galeDual tri
   assert(numrows M == 4 and numcols M == 4)
   assert(numrows Q == 4 and numcols Q == 8)
   -- Sign canary: project the regularity weights to charge-lattice coordinates,
@@ -5417,15 +5661,15 @@ TEST /// -- all functions, on a non-acyclic vector configuration.
   flipCandidates t1
   flips t1
   netList for f in flipCandidates t1 list f => bistellarFlip(t1, f)
-  assert(neighbors t1 == {}) -- t1 is fine, but every fine flip would change support
-  adj = neighbors(t1, Fine => false)
+  assert(flipNeighbors t1 == {}) -- t1 is fine, but every fine flip would change support
+  adj = flipNeighbors(t1, Fine => false)
   assert(set apply(adj, x -> x#1) === set {t0, t2})
 
   -- non-fine flips from t0 and t2 must find t1 (insertion-flip enumeration in
   -- flipCandidates: sigma ∪ {v} for unused v; here v = 5 from t0, v = 0 from t2).
-  adj0 = neighbors(t0, Fine => false)
+  adj0 = flipNeighbors(t0, Fine => false)
   assert(member(t1, apply(adj0, x -> x#1)))
-  adj2 = neighbors(t2, Fine => false)
+  adj2 = flipNeighbors(t2, Fine => false)
   assert(member(t1, apply(adj2, x -> x#1)))
 
   -- flipGraph(_, Fine => false) reaches all three triangulations from any seed.
@@ -5642,7 +5886,7 @@ TEST /// -- Strategy => Engine (coneInteriorLatticePoint) agrees with topcom.
   assert(coneInteriorLatticePoint matrix {{1}} == {true, {-1}})
   assert(coneInteriorLatticePoint matrix {{-2}} == {true, {1}})
   -- inducesT(T, w): w is strictly inside the secondary cone of T.
-  inducesT = (T, w) -> all(flatten entries (secondaryCone T * (degreeMatrix T * transpose matrix {w})), x -> x > 0)
+  inducesT = (T, w) -> all(flatten entries (secondaryCone T * (galeDual T * transpose matrix {w})), x -> x > 0)
   -- Complete fan: all 19 triangulations of 7 rays in RR^4 (17 regular).
   F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
   fans = allTriangulations(F, Homogenize => false, Fine => false, RegularOnly => false, ConnectedToRegular => false)
@@ -5670,14 +5914,14 @@ TEST /// -- Strategy => Engine agrees with topcom on triangulations that are not
   assert(regE == Ts/(T -> isRegularTriangulation(T, Strategy => Topcom)))
   assert(number(regE, identity) == 46)
   assert(number(#Ts, i -> not regE#i and not isFine Ts#i) == 4)
-  -- secondaryCone with a DegreeMatrix that is not a basis of the lattice of
+  -- secondaryCone with a GaleDual that is not a basis of the lattice of
   -- relations: 2Q gives the same answers (this used to be wrong)
   debug Triangulations  -- for coneInteriorLatticePoint
-  Q2 = 2 * degreeMatrix matrix first Ts
-  assert(regE == Ts/(T -> (coneInteriorLatticePoint(- secondaryCone(T, DegreeMatrix => Q2)))#0))
+  Q2 = 2 * galeDual matrix first Ts
+  assert(regE == Ts/(T -> (coneInteriorLatticePoint(- secondaryCone(T, GaleDual => Q2)))#0))
   -- regularTriangulationWeights: integer heights orthogonal to the row space
   -- of the configuration, inducing T (strictly inside its secondary cone)
-  M = matrix first Ts; Q = degreeMatrix M;
+  M = matrix first Ts; Q = galeDual M;
   for i from 0 to #Ts - 1 do if regE#i then (
       w := transpose matrix {regularTriangulationWeights Ts#i};
       assert(M * w == 0);
@@ -5720,6 +5964,39 @@ TEST /// -- randomTriangulation: the walk is (nearly) uniform, and respects Fine
   assert all(Fs, F -> isWellDefined F and isFine F and isRegularTriangulation F)
   -- no fine star triangulation: the column (1,0) is inside the convex hull
   assert(randomStarFan(transpose matrix {{2,0},{0,2},{-2,-2},{1,0}}) === null)
+///
+
+TEST /// -- randomStarFan T, randomSimplicialFan T: continuing one walk
+  setRandomSeed 1
+  -- 32 fine regular fans on these 10 vectors, 8 of them star fans
+  P = transpose matrix {{1,0,0},{0,1,0},{0,0,1},{-1,-1,-1},{1,1,0},{0,1,1},{1,0,1},{-1,0,0},{0,-1,0},{0,0,-1}}
+  starP = set((starFans P)/max)
+  assert(#starP == 8)
+  -- walk(f, T, n): n steps of T = f T, the triangulations visited
+  walk = (f, T, n) -> for i from 1 to n list (T = f(T, Steps => 5))
+  Ss = walk(randomStarFan, randomStarFan P, 60)
+  assert(set(Ss/max) === starP)  -- stays among the star fans, and visits all
+  -- randomTriangulation does not keep to the star fans
+  Ts = walk(randomTriangulation, first Ss, 60)
+  assert(#select(Ts, T -> not refinesFaceFan T) > 0)
+  assert all(Ts, T -> isFine T and isRegularTriangulation T)
+  Fs = walk(randomSimplicialFan, randomSimplicialFan P, 60)
+  assert(isSubset(set(Fs/max), set((simplicialFans P)/max)) and #unique(Fs/max) > 16)
+  -- Fine => false: from a star fan not using the center of a face of the
+  -- cube, the walk visits both fine and non-fine star fans.  (Fine must be
+  -- given each time: by default it is isFine T, so after reaching a fine
+  -- fan the walk would stay among the fine ones.)
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+  C9 = C | matrix {{1},{0},{0}}
+  F0 = triangulation(C9, max oneStarFan C, Homogenize => false)
+  assert(refinesFaceFan F0 and not isFine F0)
+  T = F0
+  Gs = for i from 1 to 60 list (T = randomStarFan(T, Steps => 5, Fine => false))
+  assert isSubset(set(Gs/max), set((starFans(C9, Fine => false))/max))
+  assert(any(Gs, isFine) and any(Gs, T -> not isFine T))
+  -- a fan that is not a star fan
+  F1 = first select(simplicialFans P, T -> not refinesFaceFan T)
+  assert(try (randomStarFan F1; false) else true)
 ///
 
 TEST /// -- flip data after a flip: updated from the parent's data, the same as from scratch
@@ -6207,7 +6484,7 @@ TEST ///
   Mc = secondaryCone t
   assert(numrows Mc == 7)
   assert(numrows halfspaces coneFromHData(-Mc) == 4)
-  assert(#select(neighbors(t, Fine => false), n -> isRegularTriangulation n#1) == 4)
+  assert(#select(flipNeighbors(t, Fine => false), n -> isRegularTriangulation n#1) == 4)
 -*
   secC = coneFromHData M
   peek secC.cache
@@ -6470,16 +6747,16 @@ needsPackage "Triangulations"
 
   
   flips t0
-  neighbors t0
+  flipNeighbors t0
   flipCandidates(A, max t0)
   orientedCircuits A
-  N0 = neighbors t0 -- only the subgraph of fine triangulations
+  N0 = flipNeighbors t0 -- only the subgraph of fine triangulations
   t1 = last N0#0
   t2 = last N0#1
-  neighbors t1
+  flipNeighbors t1
 
   -- now using neighbor's that include non-fines.
-  Nall0 = neighbors t0 -- 5: t1, t2, t3, t4, t5
+  Nall0 = flipNeighbors t0 -- 5: t1, t2, t3, t4, t5
   t3 = Nall0_0_1
   t3 == t0
   t3 == t1
@@ -6488,7 +6765,7 @@ needsPackage "Triangulations"
   t5 = Nall0_4_1
   assert(Nall0_2_1 === t2)
   assert(Nall0_1_1 === t1)
-  neighbors t3
+  flipNeighbors t3
 
   Ts = generateTriangulations t0
   Ts_0 == t0

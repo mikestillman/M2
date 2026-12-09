@@ -1,5 +1,86 @@
 # Triangulations package: TODO
 
+**Legacy functions (2026-12-08).**  Released on `stable` and kept for
+compatibility (StringTorics uses some), but not for new code:
+allTriangulations -> triangulations / simplicialFans;
+generateTriangulations -> triangulations(..., Limit => n), or flipGraph;
+regularFineTriangulation A -> oneTriangulation(A, Fine => true);
+regularFineStarTriangulation, fineStarTriangulation (return Lists) ->
+oneStarFan / starFans; flips (topcom) -> neighbors, or
+flipCandidates + bistellarFlip.  Added on this branch and already redundant
+(not released, could be dropped; Mike's decision): someTriangulation
+(~ oneSimplicialFan), regularFineFanTriangulation (~ oneStarFan).
+Done (2026-12-08, committed): legacy code moved to a block just before
+beginDocumentation, legacy doc nodes to the end of the doc section, each with
+a "legacy" paragraph (what to use, which defaults differ); front page:
+"Creating triangulations" filled, flips moved to "Legacy", makeFine and the
+secondary fan functions listed.  Each replacement was checked to give the same
+result on examples.  Done 2026-12-09 (uncommitted): no non-legacy doc node
+uses or links to a legacy function any more (13 examples
+regularFineTriangulation -> oneTriangulation, same triangulations, so the
+outputs are unchanged; isFine, refinesFaceFan, flipCandidates, flipNeighbors,
+flipGraph texts; Triangulation, triangulation, isRegularTriangulation
+SeeAlso).  Renamed: neighbors -> flipNeighbors (neighbors now legacy; Graphs
+and EdgeIdeals export neighbors), degreeMatrix -> galeDual (option GaleDual;
+Graphs and SpaceCurves export degreeMatrix).  TESTs done too (2026-12-09,
+uncommitted): those using legacy functions only for setup now use the new
+ones; legacy assertions from mixed tests moved to a new TEST "legacy
+functions"; tests that are about legacy functions (allTriangulations options,
+generateTriangulations, the legacy constructors, legacy vs new) unchanged.  Front page: headlines of oneSimplicialFan,
+oneStarFan, random* come from the shared node.
+Renamed (2026-12-08, uncommitted; never released, so no aliases):
+starTriangulations / oneStarTriangulation / randomStarTriangulation ->
+starFans / oneStarFan / randomStarFan (they return fans, not star
+triangulations).  Maybe later: synonyms faceFanRefinements etc.  Next:
+starTriangulationToFan T and starFanToTriangulation F (origin = last column,
+shared cached matrices A <-> augment(A | 0), no sorting, results cached in
+each other's cache; require the origin interior for now).
+Defaults unified (2026-12-09, uncommitted): all nine creation functions
+default to Fine => true, RegularOnly => true (triangulations, oneTriangulation,
+randomTriangulation changed; oneTriangulation lost its ignored RegularOnly;
+randomTriangulation T0 defaults to the properties of T0).  Stated in bold on
+the front page.  Tests/examples needing all triangulations now say
+Fine => false, RegularOnly => false.  Found on the way: topcom's regular
+search with --fine returns a NON-fine triangulation for a repeated point
+(triangulations(Rep, Fine => true, RegularOnly => true)); triangulations now
+returns {} first when no fine triangulation can exist (mustHaveTriangulation).
+Add to topcom-bugs/.  Not changed (not creation functions): flipGraph
+(Fine => true, RegularOnly => false), neighbors, secondaryFan (Fine => false).
+Found: flips(T, RegularOnly => true) (topcom points2flips --regular) does not
+restrict to flips giving regular triangulations (same output as
+RegularOnly => false on the 6-point example); documented as a Caveat in flips.
+Look at what --regular means for points2flips; fix or drop the option in
+Topcom's topcomFlips doc.
+Doc nodes split (2026-12-09, uncommitted): simplicialFans / oneSimplicialFan,
+starFans / oneStarFan, and randomTriangulation / randomSimplicialFan /
+randomStarFan now have their own nodes (each lists only its own options).
+Front page: the creation functions in 4 lists separated by @DIV{HR{}}@ (a
+bare @HR{}@ in a Text block fails validation: PARA may not contain HR).
+New: randomStarFan T and randomSimplicialFan T continue a walk, so the idiom
+is T = randomStarFan A, then T = randomStarFan T repeatedly (repeated calls
+of randomStarFan A all restart at oneStarFan A); shown in the docs; new TEST
+"continuing one walk".  Open (Mike thinking about it): the defaults of the
+Triangulation forms come from T (isFine T, isRegularTriangulation T), so
+chaining is sticky: once a walk with Fine => false reaches a fine fan, the
+next call defaults to Fine => true and it stays fine.  Docs say to give the
+options at each call.  Alternative: default true, error on impossible
+combinations (Fine => true from a non-fine T0).  Also open: Caveat or
+bulleted list of errors in the starFanToTriangulation node; whether
+flipGraph should default to RegularOnly => true; doc wording for random*
+("the end of a walk of Steps flips; nearly uniform only if Steps is large
+enough"), names kept.
+
+**Update (2026-12-08).  START HERE.**  Increment 2 of incremental flip
+candidates done, checked, and applied to Triangulations.m2 (uncommitted, for
+Mike's review; on top of his front-page/export edits): 42 tests pass, doc
+install clean.  Details,
+checks and before/after table: incremental-flips-design.md, "Status".
+KS#0: flipCandidates of a new triangulation 61 -> 4.3 ms; 100-step random
+walk 3.97 -> 0.55 s.  Next
+candidates: keep candidates sorted (or order (a)) to drop the 4 ms sort;
+incremental simplicesContaining; wallCircuits from flipData; C++ warm-LP
+regularity.
+
 **Update (2026-12-07, evening).  START HERE.**
 M2 binary for this work (and for the StringTorics session): Mike's sort fix,
 branch fix/issue-4604 (merge sort, `sort(L, Stable => true)`, PR soon):
@@ -36,7 +117,13 @@ wallCircuits from flipData; Mike's Stanley-Reisner-across-a-flip function
 (see the design file); C++ warm-LP regularity (biggest gap to regfans:
 simplicialFans ~7x).  Also still on the list: isWellDefined speed;
 secondaryFan speed (topcom + bulk regularity instead of the walk).
-Baseline for increment 2 (KS#0, fine, setRandomSeed 2, warm cache): randomTriangulation(T, Steps => 20)
+Baseline for increment 2, measured again 2026-12-08 at 13b2b20630 (increment 1
+committed) with Triangulations/benchmark-flipwalks.m2 (untracked): flipCandidates of
+a newly flipped KS#0 triangulation 58 ms; randomTriangulation(T, Steps => 100) 3.76 s;
+generateTriangulations / flipGraph (T, Limit => 3000) 4.35 / 4.92 s; RegularOnly walk
+20 steps 4.34 s; small cases: simplicialFans(A6, Limit => 300) 0.24 s (all) / 0.78 s
+(regular), 6x6 grid 0.063 / 0.246 s, starTriangulations h11=6 #2 0.84 s.
+Earlier baseline (KS#0, fine, setRandomSeed 2, warm cache): randomTriangulation(T, Steps => 20)
 0.97 s HEAD / 0.88 s increment 1; Steps => 100: 5.3 s / 5.15 s.  Step profile: benchmark-flipstep.m2
 (untracked).  Other scratch scripts of today are in /tmp/sortbench (not kept).
 
@@ -140,6 +227,67 @@ triangulations-regression.m2) before isWellDefined speed and secondaryFan.
   from `oneTriangulation`; error on a non-regular start, and on a non-fine
   start with `Fine => true`; doc fixes and a complete-fan example; a
   complete-fan TEST.  Then export it (and the key `Cones`).
+
+- **Facets from known facet normals** (low priority; Mike, 2026-12-08).  An
+  exported function, say `setFacetNormals(A, U)` (name open): U the inward
+  facet normals, with <u, a> >= -1 for every column a (reflexive form; maybe
+  also heights b for <u, a> >= -b).  It stores `A.cache#"facetIndices"`
+  = (facet k = the columns with <u_k, a> = -1, in U's order; true) and
+  `"facetSets"`, after cheap checks: every column satisfies every
+  inequality, and each facet's columns have affine rank d (a missing
+  normal is not detected; the caller is responsible).  StringTorics would
+  call it in `raysMatrix Q` and `allPointsMatrix Q` with `facetNormals Q`
+  (conv(rays Q) = Q).  Speed gain is small (`facetIndices` 0.08 s on KS#0
+  and KS#14, against ~1 s for `oneStarFan`; 3 ms at h11 = 6,
+  once per matrix); the main point is keeping the facet numbering in sync
+  with StringTorics' facet indices.
+
+- **Ideas from CYTools** (surveyed 2026-12-09: ~/src/projects/cytools/cytools,
+  commit 72624d9, and regfans in the cytools-dev conda env).  Not here: NTFE
+  (non-two-face-equivalent FRSTs, arXiv:2309.10855), being done in StringTorics;
+  Kahler/Mori cones, intersection numbers, c2, GV flops (StringTorics).
+  Candidates for this package, roughly in order:
+  1. Restriction of a triangulation to the faces of the convex hull
+     (CYTools `restrict`, `simplices(on_faces_dim=...)`); basis of 2-face
+     equivalence; uses the facet data cached on the matrix.  Check first
+     whether StringTorics already has it (NTFE needs it).
+  2. A Triangulation from a height vector (regular subdivision that is a
+     triangulation, as a Triangulation object), and a random-heights sampler
+     (CYTools `random_triangulations_fast`: Gaussian around the Delaunay
+     heights, or isotropic; fast but biased).  Also useful as varied starting
+     points for walks.
+  3. Flips along a straight line of heights h(t) = (1-t) h0 + t h1 (regfans
+     `flip_linear`, with a hook at each flip); also gives "make fine by
+     flipping" and a path between two regular triangulations.
+  4. Flip graph limited to distance k from the seed (regfans
+     `flip_subgraph(max_flips => k)`); our flipGraph's Limit counts
+     triangulations.  Also a star-fan restriction for flipGraph (their
+     `only_pc_triang`); starFans does the walk but returns no graph.
+  5. Moving cone (support of the fine part of the secondary fan, from the
+     Gale vectors).
+  6. Stanley-Reisner ideal (minimal non-faces) of a triangulation; maybe
+     better left to NormalToricVarieties / StringTorics.
+  7. Polytope automorphisms: orbit of a triangulation, equivalence up to
+     automorphisms (optionally only on faces of a given dimension).  Larger.
+  8. The "fair" sampler (CYTools `random_triangulations_fair`, Algorithm 3 of
+     arXiv:2008.01730): random walks in height space within the fine part of
+     the secondary fan, mixed with flips; for large polytopes, where flip
+     walks mix slowly.  Many tuning parameters.  Larger.
+  9. Enumeration without topcom (regfans `grow4d`, C: simplex by simplex with
+     backtracking, finds non-regular ones too, count-only and sampling
+     modes), and regularity of a whole enumeration at once (`regular_mask`,
+     walls shared between fans).
+  10. Small: star / link of a cell in a triangulation; integral heights.
+  Things we do that they do not: exact regularity certificates (they use
+  floating point LPs with tolerances), general vector configurations.
+  Their `random_flips` picks a random valid neighbor (biased toward
+  triangulations with many neighbors; no Metropolis correction).
+
+- **Displaying triangulations** (2026-12-09).  Neither CYTools nor regfans
+  draws anything (only a one-line text summary; flip graphs as networkx
+  graphs).  Cheap options: an SVG picture for 2D point sets (shows in the HTML
+  doc); export of 3D fans / polytopes to a viewer; flip graphs to Graphviz or
+  the M2 Graphs package.
 
 - **Audit of every function**: tracked in `AUDIT.md` (checklist, order,
   status, findings).  Complete fans first.

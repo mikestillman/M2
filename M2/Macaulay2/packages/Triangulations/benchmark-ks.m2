@@ -39,7 +39,7 @@ for i in sort keys KS do (
     stderr << "== KS#" << i << ": " << numcols A << " rays" << endl;
     T := timeStep("oneTriangulation(A, Fine => true)", () -> oneTriangulation(A, Fine => true));
     if T =!= null then stderr << "      " << #(max T) << " simplices" << endl;
-    F := timeStep("oneStarTriangulation A", () -> oneStarTriangulation A);
+    F := timeStep("oneStarFan A", () -> oneStarFan A);
     if F =!= null then (
         stderr << "      " << #(max F) << " cones" << endl;
         timeStep("isWellDefined F", () -> isWellDefined F);
@@ -52,7 +52,7 @@ for i in sort keys KS do (
     stderr << "      " << count Ts << " triangulations" << endl;
     Ts = timeStep("triangulations(A, Fine => true, Limit => 10)", () -> triangulations(A, Fine => true, Limit => 10));
     stderr << "      " << count Ts << " triangulations" << endl;
-    Fs := timeStep("starTriangulations(A, Limit => 10)", () -> starTriangulations(A, Limit => 10));
+    Fs := timeStep("starFans(A, Limit => 10)", () -> starFans(A, Limit => 10));
     stderr << "      " << count Fs << " star triangulations" << endl;
     Fs = timeStep("simplicialFans(A, Limit => 10)", () -> simplicialFans(A, Limit => 10));
     stderr << "      " << count Fs << " fans" << endl;
@@ -64,7 +64,7 @@ Times (2026-12-06, after e36da3fe0d plus the qCoordinates fix), in seconds:
                                    KS#0    KS#6    KS#8    KS#12   KS#14
   rays                             406     420     436     466     495
   oneTriangulation(Fine)           0.98    0.62    1.20    1.40    0.85   (1444, 1249, 1558, 1672, 1452 simplices)
-  oneStarTriangulation             1.56    1.42    2.02    2.33    1.87   (1820, 2065, 1958, 2096, 2436 cones)
+  oneStarFan             1.56    1.42    2.02    2.33    1.87   (1820, 2065, 1958, 2096, 2436 cones)
   isWellDefined F                  2.00    2.76    2.62    3.04    3.76
   refinesFaceFan F                 0.003   0.003   0.003   0.003   0.003
   isRegularTriangulation F         0.97    1.23    1.27    1.44    1.61
@@ -72,7 +72,7 @@ Times (2026-12-06, after e36da3fe0d plus the qCoordinates fix), in seconds:
   secondaryCone F                  0.40    0.48    0.53    0.50    0.52
   triangulations, Limit 10         0.25    0.29    0.32    0.36    0.25   (start: 2 simplices)
   triangulations Fine, Limit 10    74.7    31.5    95.6    118.1   49.0
-  starTriangulations, Limit 10     138     122     175     215     197
+  starFans, Limit 10     138     122     175     215     197
   simplicialFans, Limit 10         139     119     173     216     201
 
 The Limit walks are slow because flipWalk calls neighbors, which builds every
@@ -83,7 +83,7 @@ After flipWalk makes flips one at a time and stops at Limit (2026-12-06):
 
                                    KS#0    KS#6    KS#8    KS#12   KS#14
   triangulations Fine, Limit 10    2.9     2.1     3.6     4.0     2.8
-  starTriangulations, Limit 10     8.9     9.0     10.3    11.7    12.2
+  starFans, Limit 10     8.9     9.0     10.3    11.7    12.2
   simplicialFans, Limit 10         8.3     8.8     9.6     10.9    12.0
 (the others unchanged).  What remains: each flip ~0.15 s (rebuilding the
 whole Triangulation), and for star triangulations / fans a regularity test
@@ -95,8 +95,8 @@ at KS#0: 0.15 s -> 0.001 s; sort is quadratic on nearly sorted lists in
 
                                    KS#0    KS#6    KS#8    KS#12   KS#14
   triangulations Fine, Limit 10    1.4     1.0     1.8     2.0     1.4
-  starTriangulations, Limit 10     6.3     6.4     7.6     8.7     8.8
+  starFans, Limit 10     6.3     6.4     7.6     8.7     8.8
   simplicialFans, Limit 10         6.1     6.2     7.1     8.2     8.7
-What remains: oneTriangulation / oneStarTriangulation (1-2 s), and for
+What remains: oneTriangulation / oneStarFan (1-2 s), and for
 star triangulations / fans ~10 regularity tests (~0.5 s each, mostly
 wallCircuits from scratch).

@@ -9,7 +9,7 @@
 -- Times (2026-12-06):                               0.6      0.7 (ad5f82d41e)   pullColumns
 --   regularFineTriangulation Mall  (276 points)     1.66 s   14.6 s             0.51 s
 --   regularFineTriangulation Mrays (204 points)     0.82 s    6.9 s             0.32 s
---   oneStarTriangulation Mrays                        -       7.2 s             0.54 s
+--   oneStarFan Mrays                        -       7.2 s             0.54 s
 -- The fine triangulations are identical to 0.6's (topcom's points2finetriang).
 
 needsPackage("Triangulations", FileName => "Macaulay2/packages/Triangulations.m2")
@@ -22,7 +22,7 @@ tm = (label, f) -> (
     r#1)
 T1 = tm("regularFineTriangulation Mall  (276 points)", () -> regularFineTriangulation Mall)
 T2 = tm("regularFineTriangulation Mrays (204 points)", () -> regularFineTriangulation Mrays)
-T3 = tm("oneStarTriangulation Mrays", () -> oneStarTriangulation Mrays)
+T3 = tm("oneStarFan Mrays", () -> oneStarFan Mrays)
 tm("isWellDefined T1", () -> isWellDefined T1)
 << "  " << #max T1 << ", " << #max T2 << " simplices, " << #max T3 << " cones" << endl
 exit 0

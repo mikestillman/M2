@@ -635,14 +635,17 @@ mustHaveTriangulation = (M, fine) -> (
 
 triangulations = method(Options => {
         Homogenize => true,
-        Fine => false,
-        RegularOnly => false,
+        Fine => true,
+        RegularOnly => true,
         ConnectedToRegular => null,  -- null: chosen as above
         Limit => infinity
         })
 triangulations Matrix := List => opts -> A -> (
     M := if opts.Homogenize then augment A else A;
     if rank M < numRows M then return {};  -- the columns do not span: no triangulations
+    -- no fine triangulation (a zero column, or a repeated point / two columns on
+    -- one ray); topcom's regular search would return non-fine ones here
+    if opts.Fine and not mustHaveTriangulation(M, true) then return {};
     if opts.Limit =!= infinity then (
         T0 := oneTriangulation(A, Homogenize => opts.Homogenize, Fine => opts.Fine);
         if T0 === null or opts.Limit < 1 then return {};
@@ -775,11 +778,10 @@ topcomPlacing = (A, h) -> (
 --        hull, as a point set (a regular fan);
 --      otherwise: the first regular one from triangulations (slow; TODO).
 --   2. If Fine => true: pull each unused column (this keeps regularity).
--- The result is always regular, also with RegularOnly => false.
+-- The result is always regular.
 oneTriangulation = method(Options => {
         Homogenize => true,
-        Fine => false,
-        RegularOnly => false
+        Fine => true
         })
 oneTriangulation Matrix := Triangulation => opts -> A -> (
     M := if opts.Homogenize then augment A else A;
@@ -801,7 +803,7 @@ oneTriangulation Matrix := Triangulation => opts -> A -> (
                     f := drop(s, {i, i});
                     counts#f = (if counts#?f then counts#f else 0) + 1);
                 for f in keys counts list if counts#f == 1 then f else continue)
-            else max first triangulations(MR, Homogenize => false, RegularOnly => true);
+            else max first triangulations(MR, Homogenize => false, Fine => false, RegularOnly => true);
     T := triangulation(A, apply(tri0, s -> sort R_s), Homogenize => opts.Homogenize);
     if opts.Fine then makeFine T else T
     )
@@ -882,7 +884,7 @@ oneStarFan = method(Options => {Fine => true})
 oneStarFan Matrix := Triangulation => opts -> A -> (
     facets := starSetup(A, "oneStarFan");
     if opts.Fine and #unique flatten facets < numColumns A then return null;  -- an interior column
-    polyT := oneTriangulation(A, Fine => true) ?? oneTriangulation A;
+    polyT := oneTriangulation(A, Fine => true) ?? oneTriangulation(A, Fine => false);
     T := triangulation(A, boundaryFan(A, max polyT, facets), Homogenize => false);
     if opts.Fine and not isFine T then null else T
     )
@@ -1431,19 +1433,20 @@ randomWalk(Triangulation, Boolean, Function, ZZ) := Triangulation => (T0, fine, 
 
 randomTriangulation = method(Options => {
         Steps => 100,
-        Fine => null,  -- null: false for a Matrix, isFine T0 for a Triangulation
-        RegularOnly => false,
+        Fine => null,         -- null: true for a Matrix, isFine T0 for a Triangulation
+        RegularOnly => null,  -- null: true for a Matrix, isRegularTriangulation T0 for a Triangulation
         Homogenize => true})
 randomTriangulation Triangulation := Triangulation => opts -> T0 -> (
     fine := opts.Fine ?? isFine T0;
-    keep := if opts.RegularOnly then T -> isRegularTriangulation T else T -> true;
+    regular := opts.RegularOnly ?? isRegularTriangulation T0;
+    keep := if regular then T -> isRegularTriangulation T else T -> true;
     randomWalk(T0, fine, keep, opts.Steps)
     )
 randomTriangulation Matrix := Triangulation => opts -> A -> (
-    fine := opts.Fine ?? false;
+    fine := opts.Fine ?? true;
     T0 := oneTriangulation(A, Homogenize => opts.Homogenize, Fine => fine);
     if T0 === null then return null;
-    randomTriangulation(T0, Steps => opts.Steps, Fine => fine, RegularOnly => opts.RegularOnly)
+    randomTriangulation(T0, Steps => opts.Steps, Fine => fine, RegularOnly => opts.RegularOnly ?? true)
     )
 
 randomSimplicialFan = method(Options => {Steps => 100, Fine => true, RegularOnly => true})
@@ -1765,7 +1768,7 @@ regularFineTriangulation Triangulation := Triangulation => opts -> T0 -> (
 -- fine if a fine one exists (oneTriangulation, Homogenize => false).
 someTriangulation = method()
 someTriangulation Matrix := Triangulation => A -> (
-    T := oneTriangulation(A, Homogenize => false, Fine => true) ?? oneTriangulation(A, Homogenize => false);
+    T := oneTriangulation(A, Homogenize => false, Fine => true) ?? oneTriangulation(A, Homogenize => false, Fine => false);
     if T === null then error "someTriangulation: the columns of A do not span";
     T
     )
@@ -1831,7 +1834,15 @@ doc ///
       @SUBSECTION "Creating triangulations"@
     Text
       All (or many) of them, one of them, or a random one, of a point set or
-      vector configuration, as simplicial fans, or as star triangulations:
+      vector configuration, as simplicial fans, or as star fans.
+    Text
+      {\bf All these functions return only fine regular triangulations,
+      unless asked otherwise}: the options {\tt Fine} and
+      {\tt RegularOnly} are {\tt true} by default.  For example,
+      {\tt triangulations A} is the list of the fine regular triangulations
+      of the point set $A$, and
+      {\tt triangulations(A, Fine => false, RegularOnly => false)} the list
+      of all its triangulations.
     Text
       @UL {
           TO (triangulations, Matrix),
@@ -1843,6 +1854,7 @@ doc ///
           TO (starFans, Matrix),
           TO (oneStarFan, Matrix),
           TO (randomStarFan, Matrix),
+          TO (starFanToTriangulation, Triangulation),
           TO (makeFine, Triangulation)
           }@
     Text
@@ -1912,10 +1924,10 @@ doc ///
     Example
       LP = {{-1, 0, -1, 1}, {-1, 0, 1, 0}, {-1, 0, 2, -1}, {-1, 1, -1, 0}, {1, 0, -1, 0}, {1, 0, 1, 0}, {2, -1, -1, 0}, {0, 0, 1, 0}, {1, 0, 0, 0}, {0,0,0,0}}      
       A = transpose matrix LP
-      elapsedTime Ts = triangulations(A, Fine => true, RegularOnly => true);
+      elapsedTime Ts = triangulations A;
       #Ts == 51
       select(Ts, T -> isStar T)
-      T = oneTriangulation(A, Fine => true)
+      T = oneTriangulation A
       G = flipGraph(T, RegularOnly => true);
       #G.Triangulations == #Ts
   SeeAlso
@@ -2372,6 +2384,7 @@ doc ///
     isFine
     refinesFaceFan
     starFans
+    starTriangulationToFan
     (isWellDefined, Triangulation)
 ///
 
@@ -2510,7 +2523,7 @@ doc ///
     all triangulations of a point set or vector configuration
   Usage
     triangulations A
-    triangulations(A, Homogenize => false, Fine => true, RegularOnly => true)
+    triangulations(A, Homogenize => false, Fine => false, RegularOnly => false)
   Inputs
     A:Matrix
       over $\ZZ$ or $\QQ$, whose columns are the points (or vectors)
@@ -2519,10 +2532,11 @@ doc ///
       are vectors (a vector configuration; the triangulations are then
       simplicial fans when the vectors span $\RR^d$ positively)
     Fine => Boolean
-      if {\tt true}, only fine triangulations (using every column)
+      if {\tt true} (the default), only fine triangulations (using every
+      column)
     RegularOnly => Boolean
-      if {\tt true}, only regular triangulations (for a complete fan: the
-      projective fans)
+      if {\tt true} (the default), only regular triangulations (for a
+      complete fan: the projective fans)
     ConnectedToRegular => Boolean
       by default ({\tt null}) the method is chosen automatically (see below);
       {\tt true} forces topcom's search from a regular triangulation, which
@@ -2537,11 +2551,13 @@ doc ///
       the requested properties
   Description
     Text
-      By default this returns every triangulation, regular or not, fine or
-      not.  The options restrict the answer; they do not change how complete
-      it is.  The method is chosen so that the answer is complete:
-      without {\tt RegularOnly}, topcom enumerates all triangulations (also
-      those not connected by flips to a regular one); with
+      By default this returns the fine regular triangulations.  To get
+      every triangulation, regular or not, fine or not, give
+      {\tt Fine => false, RegularOnly => false}.  The options say which
+      triangulations are wanted; the answer always contains all of them.
+      The method is chosen so that the answer is complete:
+      with {\tt RegularOnly => false}, topcom enumerates all triangulations
+      (also those not connected by flips to a regular one); with
       {\tt RegularOnly => true}, for a point set, topcom searches from a
       regular triangulation through regular flips, which reaches all regular
       (and all fine regular) triangulations; for a vector configuration,
@@ -2550,8 +2566,8 @@ doc ///
     Text
       With {\tt Limit => n}, topcom is not used for the enumeration.
       Instead, starting from @TO oneTriangulation@, a breadth-first search
-      through flips visits the triangulations with the requested properties
-      (as @TO generateTriangulations@ does), and stops after $n$ of them.
+      through flips visits the triangulations with the requested properties,
+      and stops after $n$ of them.
       Which ones are returned depends on the starting triangulation.  If
       fewer than $n$ are found, the answer is complete when
       {\tt RegularOnly => true} (the regular triangulations are connected by
@@ -2561,23 +2577,23 @@ doc ///
       {\tt Fine => true}).
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      #triangulations(A, Fine => true, RegularOnly => true, Limit => 3)
+      #triangulations(A, Limit => 3)
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
       #triangulations A
-      #triangulations(A, RegularOnly => true)
-      #triangulations(A, Fine => true, RegularOnly => true)
+      #triangulations(A, Fine => false)
+      #triangulations(A, Fine => false, RegularOnly => false)
     Text
       The simplicial fans with rays among 7 given vectors in $\RR^4$:
     Example
       F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
-      fans = triangulations(F, Homogenize => false, Fine => true, RegularOnly => true);
+      fans = triangulations(F, Homogenize => false);
       #fans
       first fans
   Caveat
     The number of triangulations grows very quickly.  An empty list means
-    that the columns do not span, or that {\tt Fine => true} was given and
-    no fine triangulation exists, which happens exactly when a column is zero
+    that the columns do not span, or that {\tt Fine => true} (the default)
+    and no fine triangulation exists, which happens exactly when a column is zero
     or two columns are positive multiples of each other (for a point set: a
     repeated point).  Otherwise a (fine) regular triangulation always exists;
     if topcom returns none, a warning is printed and topcom is called again.
@@ -2598,12 +2614,11 @@ doc ///
     (oneTriangulation, Matrix)
     [oneTriangulation, Homogenize]
     [oneTriangulation, Fine]
-    [oneTriangulation, RegularOnly]
   Headline
     one regular triangulation of a point set or vector configuration
   Usage
     oneTriangulation A
-    oneTriangulation(A, Homogenize => false, Fine => true)
+    oneTriangulation(A, Homogenize => false, Fine => false)
   Inputs
     A:Matrix
       over $\ZZ$ or $\QQ$, whose columns are the points (or vectors)
@@ -2611,13 +2626,11 @@ doc ///
       {\tt true} (the default): the columns are points; {\tt false}: they
       are vectors
     Fine => Boolean
-      if {\tt true}, the triangulation uses every column
-    RegularOnly => Boolean
-      ignored: the triangulation returned is always regular
+      if {\tt true} (the default), the triangulation uses every column
   Outputs
     :Triangulation
-      a regular triangulation of the columns of $A$ (fine, if
-      {\tt Fine => true}), or @TO null@ if there is none
+      a regular triangulation of the columns of $A$ (fine, unless
+      {\tt Fine => false}), or @TO null@ if there is none
   Description
     Text
       The answer is computed without enumerating triangulations.  First a
@@ -2625,7 +2638,8 @@ doc ///
       configuration, topcom's placing triangulation; for a totally cyclic
       vector configuration (the origin in the interior of the convex hull),
       the cones over the boundary simplices of a placing triangulation of
-      the convex hull of the columns.  Then, if {\tt Fine => true}, each
+      the convex hull of the columns.  Then, if {\tt Fine => true} (the
+      default), each
       unused column $v$ is added by a stellar subdivision: each cone
       containing $v$ is replaced by the cones over $v$ and its facets not
       containing $v$.  This keeps the triangulation regular.
@@ -2635,14 +2649,14 @@ doc ///
       other (for a point set: a repeated point).
     Example
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = oneTriangulation(A, Fine => true)
+      T = oneTriangulation A
       isWellDefined T and isRegularTriangulation T and isFine T
     Text
       A complete fan, using all the vertices of a cube and the center of
       one face:
     Example
       C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}}
-      T = oneTriangulation(C, Homogenize => false, Fine => true)
+      T = oneTriangulation(C, Homogenize => false)
       isWellDefined T and isRegularTriangulation T and isFine T
   Caveat
     For a vector configuration that is neither pointed nor totally cyclic
@@ -2698,9 +2712,9 @@ doc ///
     Text
       These are the triangulations of the vector configuration $A$:
       {\tt simplicialFans A} is
-      {\tt triangulations(A, Homogenize => false, Fine => true, RegularOnly => true)},
+      {\tt triangulations(A, Homogenize => false)},
       and {\tt oneSimplicialFan A} is
-      {\tt oneTriangulation(A, Homogenize => false, Fine => true)}.  When
+      {\tt oneTriangulation(A, Homogenize => false)}.  When
       the origin is in the interior of the convex hull of the columns, the
       fans are complete.
     Example
@@ -2795,9 +2809,95 @@ doc ///
     refinesFaceFan
     isStar
     randomStarFan
+    starFanToTriangulation
     simplicialFans
     oneSimplicialFan
     triangulations
+///
+
+doc ///
+  Key
+    starFanToTriangulation
+    (starFanToTriangulation, Triangulation)
+    starTriangulationToFan
+    (starTriangulationToFan, Triangulation)
+  Headline
+    convert between star fans and star triangulations
+  Usage
+    starFanToTriangulation F
+    starTriangulationToFan T
+  Inputs
+    F:Triangulation
+      a star fan on the columns of a matrix $A$: a triangulation of the
+      vector configuration $A$ that refines the face fan of the convex hull
+      of the columns (see @TO refinesFaceFan@), for example from
+      @TO starFans@
+    T:Triangulation
+      a star triangulation of a point set whose last column is the origin:
+      every simplex contains the origin
+  Outputs
+    :Triangulation
+      {\tt starFanToTriangulation F}: the star triangulation of the point
+      set $A \cup \{0\}$ whose star fan is $F$, the origin being the last
+      column; {\tt starTriangulationToFan T}: the star fan of $T$, on the
+      points of $T$ other than the origin
+  Description
+    Text
+      Let the origin be in the interior of the convex hull of the columns of
+      $A$.  A star triangulation $T$ of $A \cup \{0\}$ and its star fan $F$
+      determine each other: the simplices of $T$ are the cones of $F$ with
+      the origin added.  The functions @TO starFans@, @TO oneStarFan@ and
+      @TO randomStarFan@ return fans; these two functions convert between
+      the two descriptions, for example to compare with the triangulations
+      of the point set from @TO triangulations@.
+    Example
+      C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+      F = oneStarFan C
+      T = starFanToTriangulation F
+      isWellDefined T and isStar T
+      starTriangulationToFan T === F
+    Text
+      The fine regular star triangulations of the cube and its center
+      (the origin is the last column) are those of @TO starFans@:
+    Example
+      C0 = C | matrix {{0},{0},{0}}
+      Ts = select(triangulations C0, isStar);
+      #Ts
+      Fs = apply(Ts, starTriangulationToFan);
+      set(Fs/max) === set((starFans C)/max)
+    Text
+      The conversions are cheap: no sorting, and no new matrix after the
+      first conversion.  The matrix of the point set $A \cup \{0\}$ is
+      made once for each matrix $A$, and the two are linked, so that all the
+      triangulations obtained from fans on $A$ share one matrix, and
+      converting them back gives fans on $A$ itself.  Also, $F$ and $T$ are
+      stored with each other, so converting back returns the original
+      object (with what has been computed about it).
+    Text
+      These are errors:
+    Text
+      @UL {
+          {"for both functions: the origin is not in the interior of the convex hull of the columns of $A$, or a column of $A$ is zero;"},
+          {"for ", TT "starFanToTriangulation F", ": $F$ is not a fan, or it does not refine the face fan;"},
+          {"for ", TT "starTriangulationToFan T", ": $T$ is not a triangulation of a point set, the last column of $T$ is not the origin, or some simplex of $T$ does not contain the origin."}
+          }@
+    Text
+      Neither function checks that its input is a triangulation (see
+      @TO (isWellDefined, Triangulation)@).
+  Caveat
+    Both functions give an error if the origin is not in the interior of
+    the convex hull of the columns of $A$, or if a column of $A$ is zero.
+    Also, {\tt starFanToTriangulation F} gives an error if $F$ is not a fan,
+    or does not refine the face fan.  {\tt starTriangulationToFan T} gives
+    an error if $T$ is not a triangulation of a point set, if the last
+    column of $T$ is not the origin, or if some simplex of $T$ does not
+    contain the origin.  Neither function checks that its input is a triangulation (see
+    @TO (isWellDefined, Triangulation)@).
+  SeeAlso
+    starFans
+    isStar
+    refinesFaceFan
+    triangulation
 ///
 
 doc ///
@@ -2838,13 +2938,13 @@ doc ///
       the number of steps of the walk (default 100), including the steps
       where it stays where it is
     Fine => Boolean
-      if {\tt true}, only flips that keep every column used.  Defaults:
-      {\tt isFine T0} for {\tt randomTriangulation T0}, {\tt false} for
-      {\tt randomTriangulation A}, {\tt true} for {\tt randomSimplicialFan}
-      and {\tt randomStarFan}
+      if {\tt true}, only flips that keep every column used.  Default
+      {\tt true}, except for {\tt randomTriangulation T0}, where it is
+      {\tt isFine T0}
     RegularOnly => Boolean
       if {\tt true}, the walk stays among regular triangulations.  Default
-      {\tt false} for {\tt randomTriangulation}, {\tt true} for the other two
+      {\tt true}, except for {\tt randomTriangulation T0}, where it is
+      whether {\tt T0} is regular
     Homogenize => Boolean
       for {\tt randomTriangulation A}: whether the columns of $A$ are points
       (the default) or vectors; see @TO triangulation@
@@ -2875,7 +2975,7 @@ doc ///
     Example
       setRandomSeed 1;
       A = transpose matrix {{0,0},{1,0},{0,1},{2,0},{0,2},{1,1},{2,1},{1,2}}
-      T = randomTriangulation(A, Fine => true)
+      T = randomTriangulation A
       T' = randomTriangulation(T, Steps => 20)
       isFine T'
     Text
@@ -2899,9 +2999,9 @@ doc ///
       after many steps every triangulation the walk can reach is (nearly)
       equally likely.
   Caveat
-    The walk does not check the start: {\tt randomTriangulation(T0,
-    RegularOnly => true)} stays at a non-regular {\tt T0} until it moves to
-    a regular triangulation.
+    The walk does not check the start: with {\tt RegularOnly => true}
+    given explicitly, {\tt randomTriangulation T0} stays at a non-regular
+    {\tt T0} until it moves to a regular triangulation.
   SeeAlso
     triangulations
     oneTriangulation
@@ -3751,11 +3851,11 @@ doc ///
       This is a legacy function, kept so that existing code keeps working.
       New code should use @TO triangulations@ (or @TO simplicialFans@, for a vector
       configuration).  It has the same options (and {\tt Limit}), but different
-      defaults: {\tt RegularOnly} is {\tt false} there ({\tt true} here), so
+      defaults: {\tt Fine} is {\tt true} there ({\tt false} here), so
       {\tt allTriangulations(A, ...)} gives the same triangulations as
-      {\tt triangulations(A, RegularOnly => true, ...)}; and
+      {\tt triangulations(A, Fine => false, ...)}; and
       {\tt allTriangulations(A, RegularOnly => false)} the same as
-      {\tt triangulations(A, ConnectedToRegular => true)}.  For a vector
+      {\tt triangulations(A, Fine => false, RegularOnly => false, ConnectedToRegular => true)}.  For a vector
       configuration with {\tt RegularOnly => true}, {\tt triangulations} does not
       rely on topcom's search through regular triangulations, which is unreliable
       on non-acyclic input.  In @TO simplicialFans@, {\tt Fine} and
@@ -3875,8 +3975,8 @@ doc ///
       This is a legacy function, kept so that existing code keeps working.
       New code should use @TO triangulations@ with the option {\tt Limit}, or
       @TO flipGraph@.  {\tt generateTriangulations(A, Limit => n)} is the same
-      list as {\tt triangulations(A, Fine => true, Limit => n)}: note that
-      {\tt Fine} is {\tt false} by default in {\tt triangulations}.  For a Matrix
+      list as {\tt triangulations(A, RegularOnly => false, Limit => n)}: note that
+      {\tt RegularOnly} is {\tt true} by default in {\tt triangulations}.  For a Matrix
       or a Triangulation $X$, {\tt generateTriangulations X} is the list
       {\tt (flipGraph X).Triangulations}, with the same options and defaults;
       {\tt generateTriangulations(A, tri)} is
@@ -3950,10 +4050,9 @@ doc ///
   Description
     Text
       This is a legacy function, kept so that existing code keeps working.
-      New code should use {\tt oneTriangulation(A, Fine => true)} (see
+      New code should use {\tt oneTriangulation A} (see
       @TO oneTriangulation@), which is what the Matrix form does, with the same
-      option {\tt Homogenize}.  Note that {\tt Fine} is {\tt false} by default in
-      {\tt oneTriangulation}.  For the Triangulation form: if $T_0$ is regular,
+      option {\tt Homogenize}.  For the Triangulation form: if $T_0$ is regular,
       the result is @TO makeFine@ $T_0$.
     Text
       With a Matrix input, this is
@@ -4025,7 +4124,7 @@ doc ///
       starting point for @TO flipGraph@ or @TO generateTriangulations@:
       {\tt oneTriangulation(A, Homogenize => false, Fine => true)} if a
       fine triangulation exists, and otherwise
-      {\tt oneTriangulation(A, Homogenize => false)}.  This works for any
+      {\tt oneTriangulation(A, Homogenize => false, Fine => false)}.  This works for any
       vector configuration (acyclic, totally cyclic, or neither).
     Example
       A = transpose matrix {{-1,-1,1,1},{-1,-1,1,2},{-1,-1,2,1},{-1,3,-1,-1},{2,-1,-1,-1},{-1,1,0,0}}
@@ -5565,7 +5664,7 @@ TEST /// -- Strategy => Engine agrees with topcom on triangulations that are not
   -- 18 fine; the secondary cones of the others have an inequality for the
   -- unused point.  46 are regular, 4 are neither fine nor regular.
   A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2},{0,0}}
-  Ts = triangulations(A, Fine => false)
+  Ts = triangulations(A, Fine => false, RegularOnly => false)
   assert(#Ts == 56 and number(Ts, isFine) == 18)
   regE = Ts/(T -> isRegularTriangulation(T, Strategy => Engine))
   assert(regE == Ts/(T -> isRegularTriangulation(T, Strategy => Topcom)))
@@ -5591,12 +5690,12 @@ TEST /// -- randomTriangulation: the walk is (nearly) uniform, and respects Fine
   -- of candidate circuits varies from 3 to 9, so without the Metropolis test
   -- the walk would visit some triangulations 3 times as often as others
   A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-  allA = triangulations A
+  allA = triangulations(A, Fine => false, RegularOnly => false)
   assert(#allA == 18)
   counts = new MutableHashTable
   T = first allA
   for i from 1 to 9000 do (
-      T = randomTriangulation(T, Steps => 1, Fine => false);
+      T = randomTriangulation(T, Steps => 1, Fine => false, RegularOnly => false);
       counts#(max T) = (if counts#?(max T) then counts#(max T) else 0) + 1)
   vals = apply(allA, T -> if counts#?(max T) then counts#(max T) else 0)
   assert(#keys counts == 18)
@@ -5605,7 +5704,7 @@ TEST /// -- randomTriangulation: the walk is (nearly) uniform, and respects Fine
   T = randomTriangulation(A, RegularOnly => true, Steps => 200)
   assert(isWellDefined T and isRegularTriangulation T)
   A2 = transpose matrix {{0,0},{1,0},{0,1},{2,0},{0,2},{1,1},{2,1},{1,2}}
-  T = randomTriangulation(A2, Fine => true, Steps => 200)
+  T = randomTriangulation(A2, RegularOnly => false, Steps => 200)
   assert(isWellDefined T and isFine T)
   -- reproducible
   setRandomSeed 7; a = randomTriangulation(A2, Steps => 30)
@@ -5652,7 +5751,7 @@ TEST /// -- flip data after a flip: updated from the parent's data, the same as 
   assert(#walk(oneTriangulation(G, Fine => true), 30, true) > 0)
   -- not fine: some flips change the support (flip data from scratch), and
   -- some updates have unused columns
-  assert any(walk(oneTriangulation G, 30, false), k -> k > 0)
+  assert any(walk(oneTriangulation(G, Fine => false), 30, false), k -> k > 0)
   A6 = transpose matrix {{-1,-1,-1,-1},{-1,-1,-1,0},{-1,0,-1,0},{-1,0,0,1},{0,-1,-1,-1},
       {0,-1,0,-1},{0,1,-1,0},{0,1,2,2},{1,0,-1,-1},{1,0,2,0}};  -- 10 rays, h11 = 6
   assert(#walk(oneSimplicialFan(A6, Fine => false), 40, false) > 0)
@@ -5692,15 +5791,15 @@ TEST /// -- triangulations: all triangulations with the requested properties.
   -- sameAsFiltered(X, h): for each choice of Fine and RegularOnly, triangulations
   -- gives exactly the triangulations in the full list with those properties.
   sameAsFiltered = (X, h) -> (
-      everything := triangulations(X, Homogenize => h);
+      everything := triangulations(X, Homogenize => h, Fine => false, RegularOnly => false);
       all({false, true}, f -> all({false, true}, r -> (
           got := set((triangulations(X, Homogenize => h, Fine => f, RegularOnly => r))/max);
           want := set((select(everything, T -> (not f or isFine T) and (not r or isRegularTriangulation T)))/max);
           got === want))))
   -- Point set (the default includes the non-regular triangulations).
   A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-  assert(#triangulations A == 18)
-  assert(set((triangulations A)/max) === set((allTriangulations(A, RegularOnly => false, ConnectedToRegular => false))/max))
+  assert(#triangulations(A, Fine => false, RegularOnly => false) == 18)
+  assert(set((triangulations(A, Fine => false, RegularOnly => false))/max) === set((allTriangulations(A, RegularOnly => false, ConnectedToRegular => false))/max))
   assert sameAsFiltered(A, true)
   -- Complete fan: 19 fans, 17 regular, 12 fine, 10 fine and regular.
   F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}
@@ -5708,15 +5807,15 @@ TEST /// -- triangulations: all triangulations with the requested properties.
           fr -> #triangulations(F, Homogenize => false, Fine => fr#0, RegularOnly => fr#1)))
   assert sameAsFiltered(F, false)
   -- ConnectedToRegular overrides the method, not the answer (here).
-  regA = set((triangulations(A, RegularOnly => true))/max)
-  assert(regA === set((triangulations(A, RegularOnly => true, ConnectedToRegular => false))/max))
-  regF = set((triangulations(F, Homogenize => false, RegularOnly => true))/max)
-  assert(regF === set((triangulations(F, Homogenize => false, RegularOnly => true, ConnectedToRegular => true))/max))
+  regA = set((triangulations(A, Fine => false))/max)
+  assert(regA === set((triangulations(A, Fine => false, ConnectedToRegular => false))/max))
+  regF = set((triangulations(F, Homogenize => false, Fine => false))/max)
+  assert(regF === set((triangulations(F, Homogenize => false, Fine => false, ConnectedToRegular => true))/max))
   -- No triangulations: the columns do not span; or no fine one (parallel vectors).
   assert(triangulations(transpose matrix {{1,0,0},{0,1,0}}, Homogenize => false) == {})
   P = transpose matrix {{1,0},{2,0},{0,1},{-1,-1}}
   assert(triangulations(P, Homogenize => false, Fine => true) == {})
-  assert(#triangulations(P, Homogenize => false) == 2)
+  assert(#triangulations(P, Homogenize => false, Fine => false, RegularOnly => false) == 2)
   -- All the triangulations found share one matrix: a marker put in the
   -- (mutable) cache of the first one's matrix is seen by all the others.
   -- (=== would not do: equal matrices are === even if they are distinct.)
@@ -5724,12 +5823,14 @@ TEST /// -- triangulations: all triangulations with the requested properties.
       marker := symbol marker;
       (matrix first Ts).cache#marker = Ts;
       all(Ts, T -> (matrix T).cache#?marker and (matrix T).cache#marker === Ts))
-  assert sharesData triangulations A
-  assert sharesData triangulations(F, Homogenize => false, RegularOnly => true)
+  assert sharesData triangulations(A, Fine => false, RegularOnly => false)
+  assert sharesData triangulations(F, Homogenize => false, Fine => false)
   assert sharesData allTriangulations A
   assert sharesData generateTriangulations(oneTriangulation(A, Fine => true), Fine => false)
-  -- A repeated point: no fine triangulation either.
-  assert(triangulations(transpose matrix {{0,0},{1,0},{0,1},{1,0}}, Fine => true) == {})
+  -- A repeated point: no fine triangulation either (topcom's regular search
+  -- returns a non-fine one here, so this is checked before calling topcom).
+  Rep = transpose matrix {{0,0},{1,0},{0,1},{1,0}}
+  assert(triangulations Rep == {} and triangulations(Rep, RegularOnly => false) == {})
   -- When must a fine triangulation exist (used only if topcom returns nothing)?
   debug Triangulations
   assert(not mustHaveTriangulation(P, true))   -- (1,0) and (2,0)
@@ -5751,7 +5852,7 @@ TEST /// -- oneTriangulation: one regular (and fine, if asked) triangulation.
   -- Point set, and the cube with the center of a face, where topcom's
   -- fine triangulation (points2finetriang) returns invalid output.
   A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-  assert(good(oneTriangulation A, false) and good(oneTriangulation(A, Fine => true), true))
+  assert(good(oneTriangulation(A, Fine => false), false) and good(oneTriangulation A, true))
   C9 = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}}
   assert good(oneTriangulation(C9, Fine => true), true)
   -- As vectors: a fine fan, refining the face fan.
@@ -5775,7 +5876,7 @@ TEST /// -- oneTriangulation: one regular (and fine, if asked) triangulation.
   assert(oneTriangulation(P, Homogenize => false, Fine => true) === null)
   assert(oneTriangulation(Z, Homogenize => false, Fine => true) === null)
   assert(oneTriangulation(Rep, Fine => true) === null)
-  assert(good(oneTriangulation(P, Homogenize => false), false) and good(oneTriangulation Rep, false))
+  assert(good(oneTriangulation(P, Homogenize => false, Fine => false), false) and good(oneTriangulation(Rep, Fine => false), false))
   -- The columns do not span.
   assert(oneTriangulation(transpose matrix {{1,0,0},{0,1,0}}, Homogenize => false) === null)
   -- Pulling a vector on a face shared by two cones subdivides both: the fan of
@@ -5791,7 +5892,7 @@ TEST /// -- oneTriangulation: one regular (and fine, if asked) triangulation.
       h := odd k;
       M := if h then augment R else R;
       if rank M < numRows M then continue;
-      assert good(oneTriangulation(R, Homogenize => h), false);
+      assert good(oneTriangulation(R, Homogenize => h, Fine => false), false);
       if mustHaveTriangulation(M, true) then assert good(oneTriangulation(R, Homogenize => h, Fine => true), true)
       else assert(oneTriangulation(R, Homogenize => h, Fine => true) === null))
 ///
@@ -5833,7 +5934,7 @@ TEST /// -- constructors no longer use topcom's fine triangulation; makeFine.
   for k to 5 do (
       R := random(ZZ^3, ZZ^14, Height => 3);  -- small entries: points on common faces
       h := even k;
-      T := oneTriangulation(R, Homogenize => h);
+      T := oneTriangulation(R, Homogenize => h, Fine => false);
       if T =!= null and mustHaveTriangulation(matrix T, true) then assert samePulls(matrix T, max T))
 ///
 
@@ -5846,14 +5947,14 @@ TEST /// -- regularities, wallRows, coneInteriorLatticePoints: regularity of man
   -- the same answers as isRegularTriangulation, one at a time
   agree = Ts -> regularities Ts === apply(Ts, T -> isRegularTriangulation T)
   M6 = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}  -- 18 triangulations, 16 regular
-  Ts = triangulations M6
+  Ts = triangulations(M6, Fine => false, RegularOnly => false)
   assert(#Ts == 18 and #select(regularities Ts, identity) == 16 and agree Ts)
-  assert agree triangulations(promote(M6, QQ) * (1/3))
+  assert agree triangulations(promote(M6, QQ) * (1/3), Fine => false, RegularOnly => false)
   F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}}  -- a complete fan
-  assert agree triangulations(F, Homogenize => false)
+  assert agree triangulations(F, Homogenize => false, Fine => false, RegularOnly => false)
   -- points in the interior (unused points: insertion walls)
   C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{0,0,0},{1,0,0}}
-  assert agree triangulations C
+  assert agree triangulations(C, Fine => false, RegularOnly => false)
   assert(regularities {} == {})
   -- the answers of coneInteriorLatticePoints are certified, also those from a shared certificate
   (G, rowLists) = wallRows(matrix first Ts, Ts/max)
@@ -5904,6 +6005,46 @@ TEST /// -- simplicialFans, oneSimplicialFan, starFans, oneStarFan.
   -- The origin must be in the interior of the convex hull, and not a column.
   assert try (starFans transpose matrix {{1,0},{0,1},{1,1}}; false) else true
   assert try (oneStarFan transpose matrix {{1,0},{0,0},{0,1},{-1,-1}}; false) else true
+///
+
+TEST /// -- starFanToTriangulation, starTriangulationToFan.
+  -- isSameObject(X, Y): X and Y are the same object, not just equal (a mark
+  -- put in the cache of X is seen in the cache of Y)
+  isSameObject = (X, Y) -> (
+      X.cache#"test mark" = true;
+      r := Y.cache#?"test mark";
+      remove(X.cache, "test mark");
+      r)
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
+  -- all the star fans of the cube, and their star triangulations
+  Fs = starFans(C, RegularOnly => false);
+  Ts = apply(Fs, starFanToTriangulation);
+  assert(#Fs == 64)
+  assert all(Ts, T -> isWellDefined T and isStar T)
+  assert all(Ts, T -> isSameObject(matrix T, matrix first Ts))
+  assert all(#Fs, i -> isSameObject(starTriangulationToFan Ts#i, Fs#i))
+  assert all(#Fs, i -> isRegularTriangulation Fs#i == isRegularTriangulation Ts#i)
+  -- the star triangulations of the cube and its center, from topcom
+  C0 = C | matrix {{0},{0},{0}}
+  starTs = select(triangulations(C0, RegularOnly => false), isStar);
+  assert(set(starTs/max) === set(Ts/max))
+  Gs = apply(starTs, starTriangulationToFan);
+  assert all(Gs, F -> refinesFaceFan F and isSameObject(matrix F, matrix first Gs))
+  assert all(#Gs, i -> isSameObject(starFanToTriangulation Gs#i, starTs#i))
+  -- after a flip of the triangulation, the fan is on the original matrix
+  F = oneStarFan C
+  T = starFanToTriangulation F
+  F1 = starTriangulationToFan bistellarFlip(T, first flipCandidates T)
+  assert(isSameObject(matrix F1, C) and refinesFaceFan F1 and max F1 =!= max F)
+  -- errors
+  S = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1},{1,0},{0,1}}
+  notStarFan = triangulation(S, {{4,5},{1,5},{1,2},{2,3},{3,4}})  -- cone {(1,0),(0,1)}
+  assert try (starFanToTriangulation notStarFan; false) else true
+  assert try (starFanToTriangulation T; false) else true    -- not a fan
+  assert try (starTriangulationToFan F; false) else true    -- not a point set
+  assert try (starTriangulationToFan first select(triangulations(C0, RegularOnly => false), T -> not isStar T); false) else true
+  originOnBoundary = triangulation(transpose matrix {{1,0},{0,1},{-1,1},{0,0}}, {{0,1,3},{1,2,3}})
+  assert try (starTriangulationToFan originOnBoundary; false) else true
 ///
 
 -*

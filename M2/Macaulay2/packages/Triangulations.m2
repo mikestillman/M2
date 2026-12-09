@@ -73,6 +73,8 @@ export {
     "randomTriangulation",
     "randomSimplicialFan",
     "randomStarFan",
+    "starFanToTriangulation",
+    "starTriangulationToFan",
     "flipGraph",
     "secondaryFan",
     "makeFine",
@@ -1461,6 +1463,72 @@ randomStarFan Matrix := Triangulation => opts -> A -> (
     isStarFan := T -> all(max T, t -> any(fs, f -> isSubset(t, f)));
     keep := T -> isStarFan T and (not opts.RegularOnly or isRegularTriangulation T);
     randomWalk(T0, opts.Fine, keep, opts.Steps)
+    )
+
+-- Star fans and star triangulations.  A star fan F on A (a fan refining the
+-- face fan of the convex hull of the columns of A) and the star triangulation T
+-- of the point set A + origin (the origin is the last column, index
+-- numColumns A) determine each other: the simplices of T are the cones of F
+-- with the origin added.  The two matrices are made once and linked (cached in
+-- each other's cache), so that all conversions from fans on A give
+-- triangulations on the same matrix, and back; F and T are also cached in each
+-- other's cache, so converting back returns the original object.
+-- starPointMatrix(A, vecsA): (M0, vecs0), M0 = augment(A | 0), the matrix of the
+-- triangulations of the point set A + origin.
+starPointMatrix = (A, vecsA) -> A.cache#"starPointMatrix" ??= (
+    M0 := augment(A | matrix(ring A, toList(numRows A : {0})));
+    vecs0 := transpose entries M0;
+    M0.cache#"starFanMatrix" = (A, vecsA);
+    (M0, vecs0)
+    )
+
+-- starFanMatrix(M0, vecs0): (A, vecsA), the inverse of starPointMatrix: A is M0
+-- without its last row (the ones) and its last column (the origin).
+starFanMatrix = (M0, vecs0) -> M0.cache#"starFanMatrix" ??= (
+    A := M0^(toList(0 .. numRows M0 - 2))_(toList(0 .. numColumns M0 - 2));
+    vecsA := transpose entries A;
+    A.cache#"starPointMatrix" = (M0, vecs0);
+    (A, vecsA)
+    )
+
+-- starFanToTriangulation F: the star triangulation of A + origin whose star fan
+-- is F (A = matrix F).  The cones of F are sorted, and so is the list of them;
+-- appending n (larger than every column index of A) keeps both sorted.
+starFanToTriangulation = method()
+starFanToTriangulation Triangulation := Triangulation => F -> F.cache#"starTriangulation" ??= (
+    fn := "starFanToTriangulation";
+    A := matrix F;
+    if #first max F != numRows A then
+        error(fn | ": expected a fan (a triangulation of a vector configuration)");
+    starSetup(A, fn);  -- the origin is interior, no column is zero
+    if not refinesFaceFan F then
+        error(fn | ": expected a fan refining the face fan of the convex hull of the columns");
+    (M0, vecs0) := starPointMatrix(A, vectors F);
+    n := numColumns A;
+    T := newTriangulationSorted(M0, vecs0, apply(max F, c -> append(c, n)));
+    T.cache#"starFan" = F;
+    T
+    )
+
+-- starTriangulationToFan T: the star fan of T, a star triangulation of a point
+-- set whose last column is the origin.  The origin is the last index of each
+-- simplex; dropping it keeps the simplices and the list of them sorted.
+starTriangulationToFan = method()
+starTriangulationToFan Triangulation := Triangulation => T -> T.cache#"starFan" ??= (
+    fn := "starTriangulationToFan";
+    M0 := matrix T;
+    d := numRows M0 - 1;
+    if #first max T != d + 1 or any(flatten entries M0^{d}, x -> x != 1) then
+        error(fn | ": expected a triangulation of a point set");
+    if any(drop(last vectors T, -1), x -> x != 0) then
+        error(fn | ": expected the last column to be the origin");
+    if not isStar T then
+        error(fn | ": expected every simplex to contain the origin (the last column)");
+    (A, vecsA) := starFanMatrix(M0, vectors T);
+    starSetup(A, fn);  -- the origin is interior, no other column is zero
+    F := newTriangulationSorted(A, vecsA, apply(max T, s -> drop(s, -1)));
+    F.cache#"starTriangulation" = T;
+    F
     )
 
 flipGraph = method(Options => {

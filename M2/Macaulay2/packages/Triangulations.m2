@@ -2090,10 +2090,9 @@ doc ///
       T = makeFine t0
       isFine T
   SeeAlso
+    oneTriangulation
+    isFine
     neighbors
-    regularFineTriangulation
-    someTriangulation
-    regularFineFanTriangulation
 ///
 
 doc ///
@@ -2254,6 +2253,7 @@ doc ///
     for that.
   SeeAlso
     isStar
+    makeFine
     (isWellDefined, Triangulation)
     isRegularTriangulation
 ///
@@ -2302,9 +2302,9 @@ doc ///
     indices.
   SeeAlso
     isFine
+    refinesFaceFan
+    starTriangulations
     (isWellDefined, Triangulation)
-    fineStarTriangulation
-    regularFineStarTriangulation
 ///
 
 doc ///
@@ -2355,7 +2355,8 @@ doc ///
     the case for a triangulation of a point set.
   SeeAlso
     isStar
-    regularFineFanTriangulation
+    starTriangulations
+    simplicialFans
     triangulation
 ///
 
@@ -2513,8 +2514,11 @@ doc ///
     repeated point).  Otherwise a (fine) regular triangulation always exists;
     if topcom returns none, a warning is printed and topcom is called again.
   SeeAlso
-    allTriangulations
-    generateTriangulations
+    oneTriangulation
+    randomTriangulation
+    simplicialFans
+    starTriangulations
+    flipGraph
     isRegularTriangulation
     isFine
     triangulation
@@ -2578,6 +2582,10 @@ doc ///
     triangulations are computed first, which can be slow.
   SeeAlso
     triangulations
+    randomTriangulation
+    oneSimplicialFan
+    oneStarTriangulation
+    makeFine
     isRegularTriangulation
     isFine
     triangulation
@@ -2636,7 +2644,9 @@ doc ///
   SeeAlso
     triangulations
     oneTriangulation
+    randomSimplicialFan
     starTriangulations
+    refinesFaceFan
 ///
 
 doc ///
@@ -2713,9 +2723,11 @@ doc ///
     function).
   SeeAlso
     refinesFaceFan
+    isStar
+    randomStarTriangulation
     simplicialFans
+    oneSimplicialFan
     triangulations
-    regularFineFanTriangulation
 ///
 
 doc ///
@@ -2875,7 +2887,7 @@ doc ///
       for c in cs list bistellarFlip(T, c)
   SeeAlso
     flipCandidates
-    flips
+    wallCircuits
     neighbors
     flipGraph
 ///
@@ -2937,7 +2949,7 @@ doc ///
       flipCandidates T
   SeeAlso
     bistellarFlip
-    flips
+    wallCircuits
     neighbors
     "Topcom::orientedCircuits"
 ///
@@ -3185,7 +3197,8 @@ doc ///
     bistellarFlip
     flipCandidates
     flipGraph
-    generateTriangulations
+    triangulations
+    randomTriangulation
 ///
 
 doc ///
@@ -3261,10 +3274,11 @@ doc ///
     structure that {\tt allTriangulations} discards, and it accepts a
     {\tt Limit} for incremental exploration.
   SeeAlso
-    generateTriangulations
     neighbors
     bistellarFlip
-    allTriangulations
+    triangulations
+    randomTriangulation
+    secondaryFan
 ///
 
 doc ///

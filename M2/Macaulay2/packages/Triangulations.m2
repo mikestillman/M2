@@ -64,7 +64,6 @@ export {
     "volumeVector",
     "gkzVector",
 
-    "allTriangulations",
     "triangulations",
     "oneTriangulation",
     "simplicialFans",
@@ -74,15 +73,16 @@ export {
     "randomTriangulation",
     "randomSimplicialFan",
     "randomStarTriangulation",
-    "generateTriangulations",
     "flipGraph",
     "secondaryFan",
+    "makeFine",
     
+    "allTriangulations",
+    "generateTriangulations",
     "regularFineTriangulation", -- of a point set
     "regularFineStarTriangulation", -- of a point set, with origin added
     "regularFineFanTriangulation",-- of a vector configuration (non-acyclic, or acyclic).
     "someTriangulation",
-    "makeFine",
     "fineStarTriangulation", -- don't really need this?
 
     "ConeIndex",
@@ -428,70 +428,6 @@ isWellDefined Triangulation := Boolean => T -> wellDefinedTriangulation(matrix T
 
 
 
--- XXX working on this 15 June 2022.
--- Change all uses of fineStarTriangulation to return what?
--- Assumptions: A is a dxn matrix over the integers, or rationals.
---              convexHull A 
--- all columns of A should be boundary points (with the possible exception of the last column).
--- A can either contain the interior point to cone over, or not.
--- If it does contain it, I believe that no element of tri should use that index.
-
--- Returns: a new triangulation of the point set A | 0.
---  NOTE: not yet!  it currently returns a list of subsets, such that if one appends to each subset 
---    the number "numcols A", this will be a star triangulation.
---  NOTE: I'm not sure why this would need to be regular either...
-
-fineStarTriangulation = method(Options => {ConeIndex => null})
-fineStarTriangulation(Matrix, List) := List => opts -> (A, tri) -> (
-    coneindex := if opts.ConeIndex === null then 
-                     numcols A -- in this case, assume that the cone point is a new index, which would be 'numcols A'
-                 else if instance(opts.ConeIndex, ZZ) and opts.ConeIndex >= 0 and opts.ConeIndex <= numcols A + 1 then
-                     opts.ConeIndex
-                 else
-                     error "ConeIndex must be an index from 0 .. number of columns + 1...";
-    aA := augment A;
-    -- H := first halfspaces convexHull aA;
-    H := transpose(-(first fourierMotzkin aA));
-    myfacets := for e in entries H list (
-        positions(flatten entries(matrix {e} * aA), x -> x == 0)
-        );
-    sort unique flatten for f in tri list for g in myfacets list (
-        a := toList(set g * set f); 
-        if #a < numRows A then 
-            continue 
-        else 
-            sort append(a, coneindex)
-        )
-    )
-
--- TODO: is this really a regular triangulation?
--- I think it might be, as long as the cone index is not used in regularFineTriangulation.
-regularFineStarTriangulation = method(Options => options fineStarTriangulation)
-regularFineStarTriangulation Matrix := List => opts -> (A) -> (
-    T := oneTriangulation(A, Fine => true);
-    if T === null then error "regularFineStarTriangulation: no fine triangulation of the points exists";
-    fineStarTriangulation(A, max T, opts)
-    )
-
--- For a non-acyclic vector configuration A whose columns all lie on the
--- boundary of conv(A) and whose origin is interior to conv(A), this
--- function computes a regular, fine, star fan triangulation of A:
---   1. regular fine triangulation of conv(A) (as a point configuration);
---   2. for each polytope simplex f and each boundary facet g of conv(A),
---      collect the intersection f ∩ g; keep those of size d (these are
---      the (d-1)-faces of f lying on ∂conv(A) -- equivalently, the
---      polytope-tri (d-1)-faces on the boundary of conv(A));
---   3. wrap as a vector-config Triangulation; the origin is the implicit
---      cone vertex and is not stored.
--- (This is `fineStarTriangulation` with the cone-index append step
--- omitted -- the omitted vertex is the implicit origin.)
-regularFineFanTriangulation = method()
-regularFineFanTriangulation Matrix := Triangulation => A -> (
-    polyT := oneTriangulation(A, Fine => true);  -- of the columns, as points
-    if polyT === null then
-        error "regularFineFanTriangulation: no fine triangulation of the columns, as points, exists";
-    triangulation(A, boundaryFan(A, max polyT, first facetIndices A), Homogenize => false)
-    )
 
 
 
@@ -608,14 +544,6 @@ topcomRegularTriangulationWeights Triangulation := opts -> T -> (
     topcomRegularTriangulationWeights(matrix T, max T, Homogenize => false)
     )
 
-regularFineTriangulation = method(Options => {Homogenize => true})
--- regularFineTriangulation A: oneTriangulation (topcom's placing
--- triangulation, made fine by stellar subdivisions).  We do not use topcom's
--- fine triangulation (topcomRegularFineTriangulation): it is wrong on some
--- point sets, and on non-acyclic vector configurations.
-regularFineTriangulation Matrix := Triangulation => opts -> (A) ->
-    oneTriangulation(A, Homogenize => opts.Homogenize, Fine => true)
-
 -- makeFine T0: add each unused column, in column order, by a stellar
 -- subdivision (pullVector; done by pullColumns).  These are exactly the support-increasing
 -- bistellar flips; they keep the triangulation regular.
@@ -627,46 +555,6 @@ makeFine Triangulation := Triangulation => T0 -> (
     tri := max T0;
     unused := toList(0 .. numColumns M - 1) - set flatten tri;
     newTriangulation(M, vectors T0, pullColumns(M, tri, unused))
-    )
-
--- regularFineTriangulation(Triangulation): walk to a fine + regular
--- triangulation via bistellar flips.  Stage 1: support-increasing
--- flips to reach a fine triangulation (@TO makeFine@).  Stage 2: BFS
--- over the fine-flip graph until a regular triangulation is reached.
--- The stage-2 error is not a bug: a fine triangulation that is not
--- connected to any regular fine triangulation via fine flips is a
--- known (rare, large) phenomenon worth reporting.
-regularFineTriangulation Triangulation := Triangulation => opts -> T0 -> (
-    T := makeFine T0;
-    if isRegularTriangulation T then return T;
-    seen := new MutableHashTable;
-    seen#T = true;
-    queue := new MutableList from {T};
-    nextIdx := 0;
-    while nextIdx < #queue do (
-        cur := queue#nextIdx;
-        nextIdx = nextIdx + 1;
-        for cT1 in neighbors cur do (
-            T1 := cT1#1;
-            if seen#?T1 then continue;
-            seen#T1 = true;
-            if isRegularTriangulation T1 then return T1;
-            queue#(#queue) = T1;
-            );
-        );
-    error("regularFineTriangulation: the fine triangulation reached is in a "
-        | "connected component of the fine-flip graph with no regular "
-        | "triangulation (visited " | toString #queue | " fine triangulations); "
-        | "this is rare and worth reporting if encountered.")
-    )
-
--- someTriangulation A: a regular triangulation of the vector configuration A,
--- fine if a fine one exists (oneTriangulation, Homogenize => false).
-someTriangulation = method()
-someTriangulation Matrix := Triangulation => A -> (
-    T := oneTriangulation(A, Homogenize => false, Fine => true) ?? oneTriangulation(A, Homogenize => false);
-    if T === null then error "someTriangulation: the columns of A do not span";
-    T
     )
 
 -- isFine, isStar only look at the indices; they do not check that T is a
@@ -707,14 +595,6 @@ refinesFaceFan Triangulation := Boolean => T -> (
         error "refinesFaceFan: expected the origin in the interior of the convex hull of the vectors";
     fs := M.cache#"facetSets" ??= facets/set;
     all(max T, t -> any(fs, f -> isSubset(t, f)))
-    )
-
-allTriangulations = method(Options => options topcomAllTriangulations)
-allTriangulations Matrix := List => opts -> A -> (
-    tris := topcomAllTriangulations(A, opts);
-    M := if opts.Homogenize then augment A else A;
-    vecs := transpose entries M;
-    for t in tris list newTriangulation(M, vecs, t)
     )
 
 -- triangulations A: all triangulations of the point set (Homogenize => true) or
@@ -936,7 +816,7 @@ simplicialFans Matrix := List => opts -> A ->
     triangulations(A, Homogenize => false, Fine => opts.Fine, RegularOnly => opts.RegularOnly,
         ConnectedToRegular => opts.ConnectedToRegular, Limit => opts.Limit)
 
-oneSimplicialFan = method(Options => {Fine => true, RegularOnly => true})
+oneSimplicialFan = method(Options => {Fine => true})
 oneSimplicialFan Matrix := Triangulation => opts -> A ->
     oneTriangulation(A, Homogenize => false, Fine => opts.Fine)
 
@@ -996,7 +876,7 @@ boundaryFan = (A, tri, facets) -> (
 -- oneStarTriangulation A: one regular star triangulation of A + origin (fine
 -- by default), as a fan on A: the cones over the boundary simplices of a
 -- regular (fine) triangulation of the points A.
-oneStarTriangulation = method(Options => {Fine => true, RegularOnly => true})
+oneStarTriangulation = method(Options => {Fine => true})
 oneStarTriangulation Matrix := Triangulation => opts -> A -> (
     facets := starSetup(A, "oneStarTriangulation");
     if opts.Fine and #unique flatten facets < numColumns A then return null;  -- an interior column
@@ -1024,6 +904,7 @@ delaunaySubdivision Matrix := A -> regularSubdivision(A, delaunayWeights A)
 -- TODO: make an interface that yields the next triangulation when called? (matching python usage).
 --------------------------------------
 sortTriangulation = method()
+-- T is a list of lists of integer indices
 sortTriangulation List := (T) -> sort for t in T list sort t
 
 -- wallsOf tri: the unions of two simplices of tri sharing a facet (sorted
@@ -1352,13 +1233,6 @@ link(List, List) := (tau, triangulation) -> (
     sort for s in S list sort toList (set s - set tau)
     )
 
--- Note: a Triangulation stores its points as vectors (i.e. the hogenization is already done or not done).
--- Second, this returns all flips (not just "Fine" flips), i.e. ones that would change the number of vectors.
-flips = method(Options => {RegularOnly => true})
-flips Triangulation := List => opts -> T -> (
-    topcomFlips(matrix T, max T, Homogenize => false, RegularOnly => opts.RegularOnly)
-    )
-
 bistellarFlip = method()
 
 -- simplicesContaining tri: a hash table from each vertex to the list of the
@@ -1493,12 +1367,6 @@ neighbors Triangulation := List => opts -> T -> (
         )
     )
 
-generateTriangulations = method(Options => {
-        Limit=>infinity,
-        RegularOnly=>false,
-        Fine => true,
-        Homogenize => null,  -- Matrix form: null means true; (A, tri): see triangulation
-        Strategy => Engine})
 -- flipWalk(T0, fine, keep, limit): breadth-first search over the flip graph
 -- from T0, through the triangulations T with keep T (T0 is always kept); at
 -- most limit of them are returned.  fine: only support-preserving flips (see
@@ -1595,21 +1463,6 @@ randomStarTriangulation Matrix := Triangulation => opts -> A -> (
     randomWalk(T0, opts.Fine, keep, opts.Steps)
     )
 
-generateTriangulations Triangulation := opts -> T0 -> (
-    keep := if opts.RegularOnly then T -> isRegularTriangulation(T, Strategy => opts.Strategy)
-            else T -> true;
-    flipWalk(T0, opts.Fine, keep, opts.Limit)
-    )
-generateTriangulations Matrix := opts -> A -> (
-    T := regularFineTriangulation(A, Homogenize => opts.Homogenize ?? true);
-    generateTriangulations(T, opts)
-    )
-generateTriangulations(Matrix, List) := opts -> (A, tri) -> (
-    T := triangulation(A, tri, Homogenize => opts.Homogenize);
-    -- plain lists, as allTriangulations gave in earlier versions
-    (generateTriangulations(T, opts))/max
-    )
-
 flipGraph = method(Options => {
         Limit=>infinity,
         RegularOnly=>false,
@@ -1664,7 +1517,7 @@ flipGraph Triangulation := HashTable => opts -> T0 -> (
     )
 
 flipGraph Matrix := HashTable => opts -> A -> (
-    flipGraph(regularFineTriangulation(A, Homogenize => opts.Homogenize ?? true), opts)
+    flipGraph(oneTriangulation(A, Homogenize => opts.Homogenize ?? true, Fine => true), opts)
     )
 flipGraph(Matrix, List) := HashTable => opts -> (A, tri) -> (
     flipGraph(triangulation(A, tri, Homogenize => opts.Homogenize), opts)
@@ -1730,6 +1583,161 @@ volumeVector(Matrix, List) := (A, tri) -> volumeVector triangulation(A, tri)
 
 gkzVector = volumeVector
 
+--------------------------------------------------------------------
+-- Legacy functions: kept so that existing code keeps working; not for
+-- new code (see the "Legacy functions" section of the doc node
+-- Triangulations, and the doc node of each, for what to use instead).
+--------------------------------------------------------------------
+
+-- XXX working on this 15 June 2022.
+-- Change all uses of fineStarTriangulation to return what?
+-- Assumptions: A is a dxn matrix over the integers, or rationals.
+--              convexHull A 
+-- all columns of A should be boundary points (with the possible exception of the last column).
+-- A can either contain the interior point to cone over, or not.
+-- If it does contain it, I believe that no element of tri should use that index.
+
+-- Returns: a new triangulation of the point set A | 0.
+--  NOTE: not yet!  it currently returns a list of subsets, such that if one appends to each subset 
+--    the number "numcols A", this will be a star triangulation.
+--  NOTE: I'm not sure why this would need to be regular either...
+
+fineStarTriangulation = method(Options => {ConeIndex => null})
+fineStarTriangulation(Matrix, List) := List => opts -> (A, tri) -> (
+    coneindex := if opts.ConeIndex === null then 
+                     numcols A -- in this case, assume that the cone point is a new index, which would be 'numcols A'
+                 else if instance(opts.ConeIndex, ZZ) and opts.ConeIndex >= 0 and opts.ConeIndex <= numcols A + 1 then
+                     opts.ConeIndex
+                 else
+                     error "ConeIndex must be an index from 0 .. number of columns + 1...";
+    aA := augment A;
+    -- H := first halfspaces convexHull aA;
+    H := transpose(-(first fourierMotzkin aA));
+    myfacets := for e in entries H list (
+        positions(flatten entries(matrix {e} * aA), x -> x == 0)
+        );
+    sort unique flatten for f in tri list for g in myfacets list (
+        a := toList(set g * set f); 
+        if #a < numRows A then 
+            continue 
+        else 
+            sort append(a, coneindex)
+        )
+    )
+
+-- TODO: is this really a regular triangulation?
+-- I think it might be, as long as the cone index is not used in regularFineTriangulation.
+regularFineStarTriangulation = method(Options => options fineStarTriangulation)
+regularFineStarTriangulation Matrix := List => opts -> (A) -> (
+    T := oneTriangulation(A, Fine => true);
+    if T === null then error "regularFineStarTriangulation: no fine triangulation of the points exists";
+    fineStarTriangulation(A, max T, opts)
+    )
+
+-- For a non-acyclic vector configuration A whose columns all lie on the
+-- boundary of conv(A) and whose origin is interior to conv(A), this
+-- function computes a regular, fine, star fan triangulation of A:
+--   1. regular fine triangulation of conv(A) (as a point configuration);
+--   2. for each polytope simplex f and each boundary facet g of conv(A),
+--      collect the intersection f ∩ g; keep those of size d (these are
+--      the (d-1)-faces of f lying on ∂conv(A) -- equivalently, the
+--      polytope-tri (d-1)-faces on the boundary of conv(A));
+--   3. wrap as a vector-config Triangulation; the origin is the implicit
+--      cone vertex and is not stored.
+-- (This is `fineStarTriangulation` with the cone-index append step
+-- omitted -- the omitted vertex is the implicit origin.)
+regularFineFanTriangulation = method()
+regularFineFanTriangulation Matrix := Triangulation => A -> (
+    polyT := oneTriangulation(A, Fine => true);  -- of the columns, as points
+    if polyT === null then
+        error "regularFineFanTriangulation: no fine triangulation of the columns, as points, exists";
+    triangulation(A, boundaryFan(A, max polyT, first facetIndices A), Homogenize => false)
+    )
+
+regularFineTriangulation = method(Options => {Homogenize => true})
+-- regularFineTriangulation A: oneTriangulation (topcom's placing
+-- triangulation, made fine by stellar subdivisions).  We do not use topcom's
+-- fine triangulation (topcomRegularFineTriangulation): it is wrong on some
+-- point sets, and on non-acyclic vector configurations.
+regularFineTriangulation Matrix := Triangulation => opts -> (A) ->
+    oneTriangulation(A, Homogenize => opts.Homogenize, Fine => true)
+
+-- regularFineTriangulation(Triangulation): walk to a fine + regular
+-- triangulation via bistellar flips.  Stage 1: support-increasing
+-- flips to reach a fine triangulation (@TO makeFine@).  Stage 2: BFS
+-- over the fine-flip graph until a regular triangulation is reached.
+-- The stage-2 error is not a bug: a fine triangulation that is not
+-- connected to any regular fine triangulation via fine flips is a
+-- known (rare, large) phenomenon worth reporting.
+regularFineTriangulation Triangulation := Triangulation => opts -> T0 -> (
+    T := makeFine T0;
+    if isRegularTriangulation T then return T;
+    seen := new MutableHashTable;
+    seen#T = true;
+    queue := new MutableList from {T};
+    nextIdx := 0;
+    while nextIdx < #queue do (
+        cur := queue#nextIdx;
+        nextIdx = nextIdx + 1;
+        for cT1 in neighbors cur do (
+            T1 := cT1#1;
+            if seen#?T1 then continue;
+            seen#T1 = true;
+            if isRegularTriangulation T1 then return T1;
+            queue#(#queue) = T1;
+            );
+        );
+    error("regularFineTriangulation: the fine triangulation reached is in a "
+        | "connected component of the fine-flip graph with no regular "
+        | "triangulation (visited " | toString #queue | " fine triangulations); "
+        | "this is rare and worth reporting if encountered.")
+    )
+
+-- someTriangulation A: a regular triangulation of the vector configuration A,
+-- fine if a fine one exists (oneTriangulation, Homogenize => false).
+someTriangulation = method()
+someTriangulation Matrix := Triangulation => A -> (
+    T := oneTriangulation(A, Homogenize => false, Fine => true) ?? oneTriangulation(A, Homogenize => false);
+    if T === null then error "someTriangulation: the columns of A do not span";
+    T
+    )
+
+allTriangulations = method(Options => options topcomAllTriangulations)
+allTriangulations Matrix := List => opts -> A -> (
+    tris := topcomAllTriangulations(A, opts);
+    M := if opts.Homogenize then augment A else A;
+    vecs := transpose entries M;
+    for t in tris list newTriangulation(M, vecs, t)
+    )
+
+-- Note: a Triangulation stores its points as vectors (i.e. the hogenization is already done or not done).
+-- Second, this returns all flips (not just "Fine" flips), i.e. ones that would change the number of vectors.
+flips = method(Options => {RegularOnly => true})
+flips Triangulation := List => opts -> T -> (
+    topcomFlips(matrix T, max T, Homogenize => false, RegularOnly => opts.RegularOnly)
+    )
+
+generateTriangulations = method(Options => {
+        Limit=>infinity,
+        RegularOnly=>false,
+        Fine => true,
+        Homogenize => null,  -- Matrix form: null means true; (A, tri): see triangulation
+        Strategy => Engine})
+generateTriangulations Triangulation := opts -> T0 -> (
+    keep := if opts.RegularOnly then T -> isRegularTriangulation(T, Strategy => opts.Strategy)
+            else T -> true;
+    flipWalk(T0, opts.Fine, keep, opts.Limit)
+    )
+generateTriangulations Matrix := opts -> A -> (
+    T := regularFineTriangulation(A, Homogenize => opts.Homogenize ?? true);
+    generateTriangulations(T, opts)
+    )
+generateTriangulations(Matrix, List) := opts -> (A, tri) -> (
+    T := triangulation(A, tri, Homogenize => opts.Homogenize);
+    -- plain lists, as allTriangulations gave in earlier versions
+    (generateTriangulations(T, opts))/max
+    )
+
 beginDocumentation()
 
 doc ///
@@ -1754,8 +1762,20 @@ doc ///
     Text
       @SUBSECTION "Creating triangulations"@
     Text
+      All (or many) of them, one of them, or a random one, of a point set or
+      vector configuration, as simplicial fans, or as star triangulations:
+    Text
       @UL {
-          TO (starTriangulations, Matrix)
+          TO (triangulations, Matrix),
+          TO (oneTriangulation, Matrix),
+          TO (randomTriangulation, Matrix),
+          TO (simplicialFans, Matrix),
+          TO (oneSimplicialFan, Matrix),
+          TO (randomSimplicialFan, Matrix),
+          TO (starTriangulations, Matrix),
+          TO (oneStarTriangulation, Matrix),
+          TO (randomStarTriangulation, Matrix),
+          TO (makeFine, Triangulation)
           }@
     Text
       @SUBSECTION "Properties of triangulations"@
@@ -1772,10 +1792,12 @@ doc ///
     Text
       @UL {
           TO (flipCandidates, Triangulation),
-          TO (flips, Triangulation),
           TO (bistellarFlip, Triangulation, List),
           TO (neighbors, Triangulation),
-          TO (flipGraph, Triangulation)
+          TO (flipGraph, Triangulation),
+          TO (secondaryFan, Triangulation),
+          TO (secondaryCone, Triangulation),
+          TO (wallCircuits, Triangulation)
           }@
     Text
       @SUBSECTION "Volumes and GKZ vectors"@
@@ -1793,17 +1815,18 @@ doc ///
     Text
       @SUBSECTION "Legacy functions"@
     Text
-      Methods which have been superceded by methods above
+      These functions are kept so that existing code keeps working.  New code
+      should use the functions above instead.
     Text
       @UL {
-          TO (allTriangulations, Matrix),
-          TO (someTriangulation, Matrix),
-          TO regularFineTriangulation,
-          TO (regularFineStarTriangulation, Matrix),
-          TO (regularFineFanTriangulation, Matrix),
-          TO (fineStarTriangulation, Matrix, List),
-          TO (makeFine, Triangulation),
-          TO (generateTriangulations, Triangulation),
+          {TO (allTriangulations, Matrix), ": use ", TO triangulations, " or ", TO simplicialFans},
+          {TO generateTriangulations, ": use ", TO triangulations, " with ", TT "Limit", ", or ", TO flipGraph},
+          {TO regularFineTriangulation, ": use ", TO oneTriangulation, " with ", TT "Fine => true"},
+          {TO (regularFineStarTriangulation, Matrix), ": use ", TO oneStarTriangulation},
+          {TO (fineStarTriangulation, Matrix, List), ": use ", TO oneStarTriangulation},
+          {TO (someTriangulation, Matrix), ": use ", TO oneSimplicialFan},
+          {TO (regularFineFanTriangulation, Matrix), ": use ", TO oneStarTriangulation},
+          {TO (flips, Triangulation), ": use ", TO neighbors}
           }@
     Text
       @SUBSECTION "Chirotopes"@
@@ -1821,14 +1844,12 @@ doc ///
     Example
       LP = {{-1, 0, -1, 1}, {-1, 0, 1, 0}, {-1, 0, 2, -1}, {-1, 1, -1, 0}, {1, 0, -1, 0}, {1, 0, 1, 0}, {2, -1, -1, 0}, {0, 0, 1, 0}, {1, 0, 0, 0}, {0,0,0,0}}      
       A = transpose matrix LP
-      elapsedTime Ts = allTriangulations(A, Fine => true);
-      select(Ts, T -> isStar T)
-      #oo == 1
+      elapsedTime Ts = triangulations(A, Fine => true, RegularOnly => true);
       #Ts == 51
-
-      T = regularFineTriangulation A
-      elapsedTime Ts2 = generateTriangulations T;
-      #Ts2 == #Ts
+      select(Ts, T -> isStar T)
+      T = oneTriangulation(A, Fine => true)
+      G = flipGraph(T, RegularOnly => true);
+      #G.Triangulations == #Ts
   SeeAlso
     "Polyhedra::Polyhedra"
     "Topcom::Topcom"
@@ -2037,72 +2058,6 @@ doc ///
 
 doc ///
   Key
-    regularFineTriangulation
-    (regularFineTriangulation, Matrix)
-    (regularFineTriangulation, Triangulation)
-    [regularFineTriangulation, Homogenize]
-  Headline
-    a regular fine triangulation of a point or vector configuration
-  Usage
-    T = regularFineTriangulation A
-    T = regularFineTriangulation T0
-  Inputs
-    A:Matrix
-      whose columns are the points of the configuration
-    T0:Triangulation
-      a starting triangulation, possibly neither fine nor regular
-    Homogenize => Boolean
-      if true (default), $A$ is augmented with a final row of $1$'s and
-      treated as a point set; if false, the columns are treated as a
-      vector configuration in their own right; ignored when the input
-      is a @TO Triangulation@
-  Outputs
-    T:Triangulation
-      a regular fine triangulation, or @TO null@ if no such triangulation
-      exists (Matrix form)
-  Description
-    Text
-      With a Matrix input, this is
-      {\tt oneTriangulation(A, Homogenize => ..., Fine => true)}: see
-      @TO oneTriangulation@.  (It does not use topcom's fine triangulation,
-      @TO "Topcom::topcomRegularFineTriangulation"@, which is wrong on some
-      point sets and on non-acyclic vector configurations.)
-    Example
-      A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
-      isFine T
-      isRegularTriangulation T
-    Text
-      Given a @TO Triangulation@ $T_0$ that is not (yet) fine or regular,
-      this first makes it fine with @TO makeFine@ (which keeps it regular,
-      if it is), then walks through fine flips until a regular one is
-      encountered.  Errors if the second
-      stage exhausts the fine-flip-connected component without finding a
-      regular triangulation.
-    Example
-      A = transpose matrix {{-1,-1,1,1},{-1,-1,1,2},{-1,-1,2,1},{-1,3,-1,-1},{2,-1,-1,-1},{-1,1,0,0}}
-      t0 = triangulation(A, {{0,1,2,3},{0,1,2,4},{0,1,3,4},{0,2,3,4},{1,2,3,4}})
-      isFine t0
-      T = regularFineTriangulation t0
-      isFine T
-      isRegularTriangulation T
-  Caveat
-    On the Matrix form, the function returns @TO null@ when no fine
-    triangulation exists: when the columns do not span, a column is zero,
-    or two columns are positive multiples of each other (for a point set:
-    a repeated point).
-  SeeAlso
-    oneTriangulation
-    triangulation
-    isRegularTriangulation
-    isFine
-    someTriangulation
-    regularFineFanTriangulation
-    makeFine
-///
-
-doc ///
-  Key
     makeFine
     (makeFine, Triangulation)
   Headline
@@ -2139,182 +2094,6 @@ doc ///
     regularFineTriangulation
     someTriangulation
     regularFineFanTriangulation
-///
-
-doc ///
-  Key
-    regularFineFanTriangulation
-    (regularFineFanTriangulation, Matrix)
-  Headline
-    a regular fine star fan triangulation of a vector configuration
-  Usage
-    T = regularFineFanTriangulation A
-  Inputs
-    A:Matrix
-      whose columns are nonzero vectors in $\mathbb{Z}^d$ (or $\mathbb{Q}^d$);
-      every column should lie on the boundary of $\mathrm{conv}(A)$ and the
-      origin should be in the interior of $\mathrm{conv}(A)$
-  Outputs
-    T:Triangulation
-      a vector-configuration triangulation of $A$, returned with the origin
-      as the implicit (unstored) cone vertex
-  Description
-    Text
-      Implements the classical "star fan" construction:
-    Text
-      $\bullet$ compute a regular fine triangulation of $\mathrm{conv}(A)$
-      as a point configuration (@TO oneTriangulation@);
-    Text
-      $\bullet$ for each polytope simplex $f$ and each boundary facet $g$
-      of $\mathrm{conv}(A)$, take $f \cap g$; the size-$d$ intersections
-      are the $(d{-}1)$-faces of $f$ that lie on $\partial \mathrm{conv}(A)$;
-    Text
-      $\bullet$ return those size-$d$ index sets as a triangulation of
-      $A$ as a vector configuration.
-    Text
-      Under the stated assumptions the cones over these boundary faces
-      form a complete simplicial fan, and the resulting triangulation is
-      regular, fine, and star at the origin.
-    Example
-      A = transpose matrix {{-1,-1,1,1},{-1,-1,1,2},{-1,-1,2,1},{-1,3,-1,-1},{2,-1,-1,-1},{-1,1,0,0}}
-      isPointed posHull A
-      T = regularFineFanTriangulation A
-      isWellDefined T
-      isFine T
-      isRegularTriangulation T
-  Caveat
-    If some column of $A$ lies in the interior of $\mathrm{conv}(A)$, the
-    construction still returns a valid triangulation (and is still
-    regular and star-at-origin), but interior columns are silently
-    omitted, so the result will not be fine.  @TO makeFine@ adds them
-    (but the result no longer refines the face fan).
-  SeeAlso
-    someTriangulation
-    regularFineTriangulation
-    fineStarTriangulation
-    regularFineStarTriangulation
-///
-
-doc ///
-  Key
-    someTriangulation
-    (someTriangulation, Matrix)
-  Headline
-    a triangulation of a point or vector configuration, not necessarily fine or regular
-  Usage
-    T = someTriangulation A
-  Inputs
-    A:Matrix
-      whose columns are the vectors of the configuration; the columns
-      are interpreted as vectors (no homogenization), and $A$ is
-      assumed to have full row rank
-  Outputs
-    T:Triangulation
-      a regular triangulation of $A$ as a vector configuration, fine if a
-      fine one exists
-  Description
-    Text
-      Returns a triangulation of the vector configuration $A$, useful as a
-      starting point for @TO flipGraph@ or @TO generateTriangulations@:
-      {\tt oneTriangulation(A, Homogenize => false, Fine => true)} if a
-      fine triangulation exists, and otherwise
-      {\tt oneTriangulation(A, Homogenize => false)}.  This works for any
-      vector configuration (acyclic, totally cyclic, or neither).
-    Example
-      A = transpose matrix {{-1,-1,1,1},{-1,-1,1,2},{-1,-1,2,1},{-1,3,-1,-1},{2,-1,-1,-1},{-1,1,0,0}}
-      isPointed posHull A
-      T = someTriangulation A
-      isWellDefined T
-      isFine T
-      isRegularTriangulation T
-  SeeAlso
-    oneTriangulation
-    regularFineTriangulation
-    triangulation
-    flipGraph
-    generateTriangulations
-///
-
-doc ///
-  Key
-    fineStarTriangulation
-    (fineStarTriangulation, Matrix, List)
-    [fineStarTriangulation, ConeIndex]
-  Headline
-    refine a triangulation to a fine star triangulation by coning over a center
-  Usage
-    star = fineStarTriangulation(A, tri)
-  Inputs
-    A:Matrix
-      whose columns are the boundary points of a polytope (and possibly
-      an interior cone center)
-    tri:List
-      a triangulation of the columns of $A$, typically a triangulation
-      of the boundary
-    ConeIndex => ZZ
-      the column index to use as the cone center; if {\tt null} (default),
-      uses {\tt numColumns A}, treating the cone center as a new point
-      to be appended
-  Outputs
-    :List
-      a list of simplices forming a star triangulation centered at the
-      chosen index: each maximal simplex of {\tt tri}, intersected with
-      each facet of $\mathrm{conv}(A)$, is appended with the cone index
-  Description
-    Text
-      Given a triangulation {\tt tri} of (the boundary of) a polytope
-      and an interior cone center, this function refines {\tt tri} into
-      a star triangulation by joining each boundary simplex to the
-      center.  The center is identified by its column index in $A$ (or,
-      by default, treated as a new point at index {\tt numColumns A}).
-    Example
-      A = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1}}
-      tri = topcomRegularFineTriangulation A
-      fineStarTriangulation(A, tri)
-  Caveat
-    Returns a {\tt List} of simplices, not a @TO Triangulation@; wrap
-    with @TO triangulation@ to attach the configuration matrix.
-  SeeAlso
-    regularFineStarTriangulation
-    isStar
-    triangulation
-///
-
-doc ///
-  Key
-    regularFineStarTriangulation
-    (regularFineStarTriangulation, Matrix)
-    [regularFineStarTriangulation, ConeIndex]
-  Headline
-    a regular fine star triangulation of a polytope's boundary
-  Usage
-    star = regularFineStarTriangulation A
-  Inputs
-    A:Matrix
-      whose columns are the boundary points of a polytope
-    ConeIndex => ZZ
-      the column index to use as the cone center; if {\tt null} (default),
-      the cone center is treated as a new point at index
-      {\tt numColumns A}
-  Outputs
-    :List
-      a list of simplices forming a star triangulation, equivalent to
-      {\tt fineStarTriangulation(A, max oneTriangulation(A, Fine => true))}
-  Description
-    Text
-      Convenience wrapper that computes a regular fine triangulation of
-      the points (@TO oneTriangulation@) and then cones each of its
-      boundary simplices to the chosen center.
-    Example
-      A = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1}}
-      regularFineStarTriangulation A
-  Caveat
-    Returns a {\tt List} of simplices, not a @TO Triangulation@.
-  SeeAlso
-    fineStarTriangulation
-    regularFineTriangulation
-    isStar
-    triangulation
 ///
 
 doc ///
@@ -2651,97 +2430,6 @@ doc ///
 
 doc ///
   Key
-    (allTriangulations, Matrix)
-    allTriangulations
-    [allTriangulations, ConnectedToRegular]
-    [allTriangulations, Fine]
-    [allTriangulations, Homogenize]
-    [allTriangulations, RegularOnly]
-  Headline
-    use topcom to generate all triangulations of a point or vector configuration
-  Usage
-    allTriangulations A
-    allTriangulations(A, Homogenize => true, Fine => true, RegularOnly => true)
-  Inputs
-    A:Matrix
-    Homogenize => Boolean
-    ConnectedToRegular => Boolean
-    Fine => Boolean
-    RegularOnly => Boolean    
-  Outputs
-    :List
-  Description
-    Text
-      This function constructs all triangulations of the point set corresponding to $A$
-      (or triangulation of the cone over $A$, if {\tt Homogenize => false} is given.
-      With no optional arguments, the default is to construct all regular triangulations.
-      
-      This function is a wrapper for the topcom function @TO "Topcom::topcomAllTriangulations"@,
-      and has the same optional arguments as that function.
-      This function returns a list of @TO Triangulation@'s.
-      
-      A triangulation is a list of list of the indices of the maximal simplices in the triangulation.
-      (the index of the point corresponding to the $i$-th column (starting at $0$) is simply $i$.
-      
-      For example, the following point set is the smallest which has a non-regular triangulation.
-    Example
-      A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      Ts = allTriangulations A
-      #Ts == 16
-      netList Ts
-      tri = Ts#0
-      isWellDefined tri
-      isRegularTriangulation tri
-      Ts/isRegularTriangulation
-
-      regularTriangulationWeights tri
-    Text
-      The following code determines the support of each triangulation, and tallies them.
-      Thus for example, we see that there are 6 regular fine triangulations.
-    Example
-      tally for tri in Ts list sort unique flatten max tri
-    Text
-      The method that topcom uses depends on the optional arguments {\tt Fine}, {\tt ConnectedToRegular}
-      and {\tt RegularOnly}. 
-    Example 
-      options allTriangulations
-    Text
-      If the optional argument {\tt Fine} is set to true, then only 
-      {\it fine} triangulations (i.e.
-          those that involve every column of $A$) will be generated.
-    Example 
-      Ts = allTriangulations(A, Fine => true);
-      #Ts == 6
-    Text
-      If the optional argument {\tt RegularOnly} is set to false, but
-      {\tt ConnectedToRegular} is true, it will generally take less time,
-      as the program doesn't need to check each triangulation to see if it is regular.
-    Example
-      T1s = allTriangulations(A, RegularOnly => true)
-      T2s = allTriangulations(A, RegularOnly => false)
-      #T1s
-      #T2s
-    Text
-      The following search would also yield all triangulations, even those not connected via
-      bistellar flips to regular triangulations.
-    Example
-      T3s = allTriangulations(A, RegularOnly => false, ConnectedToRegular => false)
-      #T3s
-    Text
-      Given the list of triangulations, we can query them using other topcom functions.
-      See also @TO "Triangulations::Triangulations"@ for other functionality.
-    Example
-      netList Ts
-      for tri in Ts list isWellDefined tri
-      for tri in Ts list isRegularTriangulation tri
-      for tri in Ts list regularTriangulationWeights tri
-  SeeAlso
-    (topcomNumTriangulations, Matrix)
-    generateTriangulations
-///
-
-doc ///
-  Key
     triangulations
     (triangulations, Matrix)
     [triangulations, Homogenize]
@@ -2906,7 +2594,6 @@ doc ///
     oneSimplicialFan
     (oneSimplicialFan, Matrix)
     [oneSimplicialFan, Fine]
-    [oneSimplicialFan, RegularOnly]
   Headline
     the simplicial fans with rays among given vectors
   Usage
@@ -2919,8 +2606,8 @@ doc ///
       if {\tt true} (the default), only fans using every column as a ray
     RegularOnly => Boolean
       if {\tt true} (the default), only regular fans (for a complete fan:
-      the projective fans); {\tt oneSimplicialFan} always returns a regular
-      fan
+      the projective fans); {\tt simplicialFans} only.
+      {\tt oneSimplicialFan} always returns a regular fan
     ConnectedToRegular => Boolean
       see @TO triangulations@
     Limit => ZZ
@@ -2962,7 +2649,6 @@ doc ///
     oneStarTriangulation
     (oneStarTriangulation, Matrix)
     [oneStarTriangulation, Fine]
-    [oneStarTriangulation, RegularOnly]
   Headline
     the star triangulations of a point set and the origin, as fans
   Usage
@@ -2976,7 +2662,8 @@ doc ///
       if {\tt true} (the default), only triangulations using every column
     RegularOnly => Boolean
       if {\tt true} (the default), only regular triangulations;
-      {\tt oneStarTriangulation} always returns a regular one
+      {\tt starTriangulations} only.  {\tt oneStarTriangulation} always
+      returns a regular one
     Limit => ZZ
       if given, at most this many
   Outputs
@@ -3139,89 +2826,6 @@ doc ///
     starTriangulations
     simplicialFans
     neighbors
-///
-
-doc ///
-  Key
-    generateTriangulations
-    (generateTriangulations, Matrix)
-    [generateTriangulations, Limit]
-    [generateTriangulations, RegularOnly]
-    [generateTriangulations, Homogenize]
-    [generateTriangulations, Fine]
-    [generateTriangulations, Strategy]
-  Headline
-    generate all triangulations with certain properties
-  Usage
-    Ts = generateTriangulations A
-    Ts = generateTriangulations(A, tri)
-    Ts = generateTriangulations T
-  Inputs
-    A:Matrix
-      over the integers (or rationals?), whose columns are the
-      points to use
-    tri:List
-      A list of lists of indices representing a triangulation of 
-      the columns of $A$
-    T:Triangulation
-      packages both $A$ and {\tt tri} in one object
-    Limit => ZZ
-      Stop after constructing this many triangulations
-    RegularOnly => Boolean
-      Only generate regular triangulations
-    Homogenize => Boolean
-      For {\tt generateTriangulations A}: whether the columns of $A$ are
-      points ({\tt true}) or vectors ({\tt false}); the default {\tt null}
-      means {\tt true}.  For {\tt generateTriangulations(A, tri)}: the size
-      of the simplices in {\tt tri} decides, and an explicit value must agree
-      with it, as in @TO triangulation@.  Not used by
-      {\tt generateTriangulations T}.
-    Strategy => Symbol
-      the regularity test used with {\tt RegularOnly => true}: {\tt Engine}
-      (the default) or {\tt Topcom}; see @TO isRegularTriangulation@
-  Outputs
-    Ts:List
-        of lists of integers, each such list represents a triangulation
-  Description
-    Text
-      This function can be used to generate a set of triangulations of a point set 
-      or vector configuration $A$ (the points are the columns of $A$).
-      
-      It operates by starting with one triangulation (tri or T), if one is given, and if 
-      not, it constructs a fine triangulation of the set of columns of $A$.
-      
-      After this, it uses bistellar flips to generate neighbors, and continues, until
-      the limit is reached, or no new ones can be constructed.
-      
-      Important note! This function generally starts with a fine triangulation (i.e. one
-      using all of the points in $A$), and only considers bistellar flips that give fine 
-      triangulations.
-    Example
-      A = vertices hypercube 3
-      T = topcomRegularFineTriangulation A
-      tri = regularFineTriangulation A
-      Ts1 = generateTriangulations A -- list of Triangulation's.
-      Ts2 = generateTriangulations(A, T) -- list of list of subsets
-      Ts3 = generateTriangulations triangulation(A, T) -- list of Triangulations
-      Ts4 = generateTriangulations tri -- list of Triangulations
-      all(Ts4, isFine)
-      all(Ts4, isStar)
-      all(Ts4, isRegularTriangulation)
-      Ts4/isStar//tally
-      Ts4/gkzVector
-      volume convexHull A -- 8
-      stars1 = select(Ts4, t -> (gkzVector t)#-1 == 8)
-      stars2 = select(Ts4, isStar)
-      stars1 == stars2
-  Caveat
-    This function is written in the top level Macaulay2 language, and so is much slower
-    than @TO "allTriangulations"@, which calls the topcom code written in C++.  On the other hand,
-    one can give this function a limit for the number of triangulations to generate,
-    so can be used to generate triangulations in the case when the number is too large to 
-    write down all of them.
-  SeeAlso
-    allTriangulations
-    flipGraph
 ///
 
 doc ///
@@ -3537,40 +3141,6 @@ doc ///
     wallCircuits
     isRegularTriangulation
     regularTriangulationWeights
-///
-
-doc ///
-  Key
-    flips
-    (flips, Triangulation)
-    [flips, RegularOnly]
-  Headline
-    legal bistellar flips of a triangulation, computed via topcom
-  Usage
-    flips T
-  Inputs
-    T:Triangulation
-    RegularOnly => Boolean
-      restrict to flips between regular triangulations (default true)
-  Outputs
-    :List
-      of circuit pairs $\{neg, pos\}$, one per legal bistellar flip of $T$
-  Description
-    Text
-      This is a thin wrapper around @TO "Topcom::topcomFlips"@.  Unlike
-      @TO flipCandidates@, which returns every circuit on a codim-2 wall
-      of $T$ (not all of which are flippable), this function returns only
-      the circuits that correspond to a legal bistellar flip of $T$,
-      including support-changing flips.
-    Example
-      A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
-      T = regularFineTriangulation A
-      flips T
-  SeeAlso
-    flipCandidates
-    bistellarFlip
-    neighbors
-    "Topcom::topcomFlips"
 ///
 
 doc ///
@@ -3973,24 +3543,6 @@ doc ///
 
 doc ///
   Key
-    ConeIndex
-  Headline
-    optional argument: index of the cone center for star triangulations
-  Description
-    Text
-      Used by @TO fineStarTriangulation@ and
-      @TO regularFineStarTriangulation@ to specify which column of the
-      input matrix should serve as the cone center.  If {\tt null}
-      (the default), the functions treat the cone center as a new
-      point at index {\tt numColumns A}; otherwise the value must be
-      an integer in $0, \ldots, n$, where $n$ is the number of columns.
-  SeeAlso
-    fineStarTriangulation
-    regularFineStarTriangulation
-///
-
-doc ///
-  Key
     Chirotope
   Headline
     the chirotope (oriented matroid) of a point or vector configuration
@@ -4085,6 +3637,552 @@ doc ///
   SeeAlso
     chirotope
     Chirotope
+///
+
+-- Legacy functions (see the "Legacy functions" section of the doc node Triangulations)
+
+doc ///
+  Key
+    (allTriangulations, Matrix)
+    allTriangulations
+    [allTriangulations, ConnectedToRegular]
+    [allTriangulations, Fine]
+    [allTriangulations, Homogenize]
+    [allTriangulations, RegularOnly]
+  Headline
+    use topcom to generate all triangulations of a point or vector configuration
+  Usage
+    allTriangulations A
+    allTriangulations(A, Homogenize => true, Fine => true, RegularOnly => true)
+  Inputs
+    A:Matrix
+    Homogenize => Boolean
+    ConnectedToRegular => Boolean
+    Fine => Boolean
+    RegularOnly => Boolean    
+  Outputs
+    :List
+  Description
+    Text
+      This is a legacy function, kept so that existing code keeps working.
+      New code should use @TO triangulations@ (or @TO simplicialFans@, for a vector
+      configuration).  It has the same options (and {\tt Limit}), but different
+      defaults: {\tt RegularOnly} is {\tt false} there ({\tt true} here), so
+      {\tt allTriangulations(A, ...)} gives the same triangulations as
+      {\tt triangulations(A, RegularOnly => true, ...)}; and
+      {\tt allTriangulations(A, RegularOnly => false)} the same as
+      {\tt triangulations(A, ConnectedToRegular => true)}.  For a vector
+      configuration with {\tt RegularOnly => true}, {\tt triangulations} does not
+      rely on topcom's search through regular triangulations, which is unreliable
+      on non-acyclic input.  In @TO simplicialFans@, {\tt Fine} and
+      {\tt RegularOnly} are {\tt true} by default.
+    Text
+      This function constructs all triangulations of the point set corresponding to $A$
+      (or triangulation of the cone over $A$, if {\tt Homogenize => false} is given.
+      With no optional arguments, the default is to construct all regular triangulations.
+      
+      This function is a wrapper for the topcom function @TO "Topcom::topcomAllTriangulations"@,
+      and has the same optional arguments as that function.
+      This function returns a list of @TO Triangulation@'s.
+      
+      A triangulation is a list of list of the indices of the maximal simplices in the triangulation.
+      (the index of the point corresponding to the $i$-th column (starting at $0$) is simply $i$.
+      
+      For example, the following point set is the smallest which has a non-regular triangulation.
+    Example
+      A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+      Ts = allTriangulations A
+      #Ts == 16
+      netList Ts
+      tri = Ts#0
+      isWellDefined tri
+      isRegularTriangulation tri
+      Ts/isRegularTriangulation
+
+      regularTriangulationWeights tri
+    Text
+      The following code determines the support of each triangulation, and tallies them.
+      Thus for example, we see that there are 6 regular fine triangulations.
+    Example
+      tally for tri in Ts list sort unique flatten max tri
+    Text
+      The method that topcom uses depends on the optional arguments {\tt Fine}, {\tt ConnectedToRegular}
+      and {\tt RegularOnly}. 
+    Example 
+      options allTriangulations
+    Text
+      If the optional argument {\tt Fine} is set to true, then only 
+      {\it fine} triangulations (i.e.
+          those that involve every column of $A$) will be generated.
+    Example 
+      Ts = allTriangulations(A, Fine => true);
+      #Ts == 6
+    Text
+      If the optional argument {\tt RegularOnly} is set to false, but
+      {\tt ConnectedToRegular} is true, it will generally take less time,
+      as the program doesn't need to check each triangulation to see if it is regular.
+    Example
+      T1s = allTriangulations(A, RegularOnly => true)
+      T2s = allTriangulations(A, RegularOnly => false)
+      #T1s
+      #T2s
+    Text
+      The following search would also yield all triangulations, even those not connected via
+      bistellar flips to regular triangulations.
+    Example
+      T3s = allTriangulations(A, RegularOnly => false, ConnectedToRegular => false)
+      #T3s
+    Text
+      Given the list of triangulations, we can query them using other topcom functions.
+      See also @TO "Triangulations::Triangulations"@ for other functionality.
+    Example
+      netList Ts
+      for tri in Ts list isWellDefined tri
+      for tri in Ts list isRegularTriangulation tri
+      for tri in Ts list regularTriangulationWeights tri
+  SeeAlso
+    (topcomNumTriangulations, Matrix)
+    generateTriangulations
+///
+
+doc ///
+  Key
+    generateTriangulations
+    (generateTriangulations, Matrix)
+    [generateTriangulations, Limit]
+    [generateTriangulations, RegularOnly]
+    [generateTriangulations, Homogenize]
+    [generateTriangulations, Fine]
+    [generateTriangulations, Strategy]
+  Headline
+    generate all triangulations with certain properties
+  Usage
+    Ts = generateTriangulations A
+    Ts = generateTriangulations(A, tri)
+    Ts = generateTriangulations T
+  Inputs
+    A:Matrix
+      over the integers (or rationals?), whose columns are the
+      points to use
+    tri:List
+      A list of lists of indices representing a triangulation of 
+      the columns of $A$
+    T:Triangulation
+      packages both $A$ and {\tt tri} in one object
+    Limit => ZZ
+      Stop after constructing this many triangulations
+    RegularOnly => Boolean
+      Only generate regular triangulations
+    Homogenize => Boolean
+      For {\tt generateTriangulations A}: whether the columns of $A$ are
+      points ({\tt true}) or vectors ({\tt false}); the default {\tt null}
+      means {\tt true}.  For {\tt generateTriangulations(A, tri)}: the size
+      of the simplices in {\tt tri} decides, and an explicit value must agree
+      with it, as in @TO triangulation@.  Not used by
+      {\tt generateTriangulations T}.
+    Strategy => Symbol
+      the regularity test used with {\tt RegularOnly => true}: {\tt Engine}
+      (the default) or {\tt Topcom}; see @TO isRegularTriangulation@
+  Outputs
+    Ts:List
+        of lists of integers, each such list represents a triangulation
+  Description
+    Text
+      This is a legacy function, kept so that existing code keeps working.
+      New code should use @TO triangulations@ with the option {\tt Limit}, or
+      @TO flipGraph@.  {\tt generateTriangulations(A, Limit => n)} is the same
+      list as {\tt triangulations(A, Fine => true, Limit => n)}: note that
+      {\tt Fine} is {\tt false} by default in {\tt triangulations}.  For a Matrix
+      or a Triangulation $X$, {\tt generateTriangulations X} is the list
+      {\tt (flipGraph X).Triangulations}, with the same options and defaults;
+      {\tt generateTriangulations(A, tri)} is
+      {\tt (flipGraph(A, tri)).Triangulations/max}.
+    Text
+      This function can be used to generate a set of triangulations of a point set 
+      or vector configuration $A$ (the points are the columns of $A$).
+      
+      It operates by starting with one triangulation (tri or T), if one is given, and if 
+      not, it constructs a fine triangulation of the set of columns of $A$.
+      
+      After this, it uses bistellar flips to generate neighbors, and continues, until
+      the limit is reached, or no new ones can be constructed.
+      
+      Important note! This function generally starts with a fine triangulation (i.e. one
+      using all of the points in $A$), and only considers bistellar flips that give fine 
+      triangulations.
+    Example
+      A = vertices hypercube 3
+      T = topcomRegularFineTriangulation A
+      tri = regularFineTriangulation A
+      Ts1 = generateTriangulations A -- list of Triangulation's.
+      Ts2 = generateTriangulations(A, T) -- list of list of subsets
+      Ts3 = generateTriangulations triangulation(A, T) -- list of Triangulations
+      Ts4 = generateTriangulations tri -- list of Triangulations
+      all(Ts4, isFine)
+      all(Ts4, isStar)
+      all(Ts4, isRegularTriangulation)
+      Ts4/isStar//tally
+      Ts4/gkzVector
+      volume convexHull A -- 8
+      stars1 = select(Ts4, t -> (gkzVector t)#-1 == 8)
+      stars2 = select(Ts4, isStar)
+      stars1 == stars2
+  Caveat
+    This function is written in the top level Macaulay2 language, and so is much slower
+    than @TO "allTriangulations"@, which calls the topcom code written in C++.  On the other hand,
+    one can give this function a limit for the number of triangulations to generate,
+    so can be used to generate triangulations in the case when the number is too large to 
+    write down all of them.
+  SeeAlso
+    allTriangulations
+    flipGraph
+///
+
+doc ///
+  Key
+    regularFineTriangulation
+    (regularFineTriangulation, Matrix)
+    (regularFineTriangulation, Triangulation)
+    [regularFineTriangulation, Homogenize]
+  Headline
+    a regular fine triangulation of a point or vector configuration
+  Usage
+    T = regularFineTriangulation A
+    T = regularFineTriangulation T0
+  Inputs
+    A:Matrix
+      whose columns are the points of the configuration
+    T0:Triangulation
+      a starting triangulation, possibly neither fine nor regular
+    Homogenize => Boolean
+      if true (default), $A$ is augmented with a final row of $1$'s and
+      treated as a point set; if false, the columns are treated as a
+      vector configuration in their own right; ignored when the input
+      is a @TO Triangulation@
+  Outputs
+    T:Triangulation
+      a regular fine triangulation, or @TO null@ if no such triangulation
+      exists (Matrix form)
+  Description
+    Text
+      This is a legacy function, kept so that existing code keeps working.
+      New code should use {\tt oneTriangulation(A, Fine => true)} (see
+      @TO oneTriangulation@), which is what the Matrix form does, with the same
+      option {\tt Homogenize}.  Note that {\tt Fine} is {\tt false} by default in
+      {\tt oneTriangulation}.  For the Triangulation form: if $T_0$ is regular,
+      the result is @TO makeFine@ $T_0$.
+    Text
+      With a Matrix input, this is
+      {\tt oneTriangulation(A, Homogenize => ..., Fine => true)}: see
+      @TO oneTriangulation@.  (It does not use topcom's fine triangulation,
+      @TO "Topcom::topcomRegularFineTriangulation"@, which is wrong on some
+      point sets and on non-acyclic vector configurations.)
+    Example
+      A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+      T = regularFineTriangulation A
+      isFine T
+      isRegularTriangulation T
+    Text
+      Given a @TO Triangulation@ $T_0$ that is not (yet) fine or regular,
+      this first makes it fine with @TO makeFine@ (which keeps it regular,
+      if it is), then walks through fine flips until a regular one is
+      encountered.  Errors if the second
+      stage exhausts the fine-flip-connected component without finding a
+      regular triangulation.
+    Example
+      A = transpose matrix {{-1,-1,1,1},{-1,-1,1,2},{-1,-1,2,1},{-1,3,-1,-1},{2,-1,-1,-1},{-1,1,0,0}}
+      t0 = triangulation(A, {{0,1,2,3},{0,1,2,4},{0,1,3,4},{0,2,3,4},{1,2,3,4}})
+      isFine t0
+      T = regularFineTriangulation t0
+      isFine T
+      isRegularTriangulation T
+  Caveat
+    On the Matrix form, the function returns @TO null@ when no fine
+    triangulation exists: when the columns do not span, a column is zero,
+    or two columns are positive multiples of each other (for a point set:
+    a repeated point).
+  SeeAlso
+    oneTriangulation
+    triangulation
+    isRegularTriangulation
+    isFine
+    someTriangulation
+    regularFineFanTriangulation
+    makeFine
+///
+
+doc ///
+  Key
+    someTriangulation
+    (someTriangulation, Matrix)
+  Headline
+    a triangulation of a point or vector configuration, not necessarily fine or regular
+  Usage
+    T = someTriangulation A
+  Inputs
+    A:Matrix
+      whose columns are the vectors of the configuration; the columns
+      are interpreted as vectors (no homogenization), and $A$ is
+      assumed to have full row rank
+  Outputs
+    T:Triangulation
+      a regular triangulation of $A$ as a vector configuration, fine if a
+      fine one exists
+  Description
+    Text
+      This is a legacy function, kept so that existing code keeps working.
+      New code should use @TO oneSimplicialFan@: {\tt oneSimplicialFan A} (fine,
+      by default) gives the same triangulation when a fine one exists.  If none
+      exists, it returns @TO null@, where this function returns
+      {\tt oneSimplicialFan(A, Fine => false)}; and if the columns do not span,
+      both return @TO null@, where this function gives an error.
+    Text
+      Returns a triangulation of the vector configuration $A$, useful as a
+      starting point for @TO flipGraph@ or @TO generateTriangulations@:
+      {\tt oneTriangulation(A, Homogenize => false, Fine => true)} if a
+      fine triangulation exists, and otherwise
+      {\tt oneTriangulation(A, Homogenize => false)}.  This works for any
+      vector configuration (acyclic, totally cyclic, or neither).
+    Example
+      A = transpose matrix {{-1,-1,1,1},{-1,-1,1,2},{-1,-1,2,1},{-1,3,-1,-1},{2,-1,-1,-1},{-1,1,0,0}}
+      isPointed posHull A
+      T = someTriangulation A
+      isWellDefined T
+      isFine T
+      isRegularTriangulation T
+  SeeAlso
+    oneTriangulation
+    regularFineTriangulation
+    triangulation
+    flipGraph
+    generateTriangulations
+///
+
+doc ///
+  Key
+    regularFineFanTriangulation
+    (regularFineFanTriangulation, Matrix)
+  Headline
+    a regular fine star fan triangulation of a vector configuration
+  Usage
+    T = regularFineFanTriangulation A
+  Inputs
+    A:Matrix
+      whose columns are nonzero vectors in $\mathbb{Z}^d$ (or $\mathbb{Q}^d$);
+      every column should lie on the boundary of $\mathrm{conv}(A)$ and the
+      origin should be in the interior of $\mathrm{conv}(A)$
+  Outputs
+    T:Triangulation
+      a vector-configuration triangulation of $A$, returned with the origin
+      as the implicit (unstored) cone vertex
+  Description
+    Text
+      This is a legacy function, kept so that existing code keeps working.
+      New code should use @TO oneStarTriangulation@: {\tt oneStarTriangulation A}
+      gives the same triangulation (its defaults are {\tt Fine => true} and
+      {\tt RegularOnly => true}).  Unlike this function, it is an error there if
+      the origin is not in the interior of the convex hull of the columns, and
+      the result is @TO null@ if a column lies in the interior (then
+      {\tt oneStarTriangulation(A, Fine => false)} gives what this function gives).
+    Text
+      Implements the classical "star fan" construction:
+    Text
+      $\bullet$ compute a regular fine triangulation of $\mathrm{conv}(A)$
+      as a point configuration (@TO oneTriangulation@);
+    Text
+      $\bullet$ for each polytope simplex $f$ and each boundary facet $g$
+      of $\mathrm{conv}(A)$, take $f \cap g$; the size-$d$ intersections
+      are the $(d{-}1)$-faces of $f$ that lie on $\partial \mathrm{conv}(A)$;
+    Text
+      $\bullet$ return those size-$d$ index sets as a triangulation of
+      $A$ as a vector configuration.
+    Text
+      Under the stated assumptions the cones over these boundary faces
+      form a complete simplicial fan, and the resulting triangulation is
+      regular, fine, and star at the origin.
+    Example
+      A = transpose matrix {{-1,-1,1,1},{-1,-1,1,2},{-1,-1,2,1},{-1,3,-1,-1},{2,-1,-1,-1},{-1,1,0,0}}
+      isPointed posHull A
+      T = regularFineFanTriangulation A
+      isWellDefined T
+      isFine T
+      isRegularTriangulation T
+  Caveat
+    If some column of $A$ lies in the interior of $\mathrm{conv}(A)$, the
+    construction still returns a valid triangulation (and is still
+    regular and star-at-origin), but interior columns are silently
+    omitted, so the result will not be fine.  @TO makeFine@ adds them
+    (but the result no longer refines the face fan).
+  SeeAlso
+    someTriangulation
+    regularFineTriangulation
+    fineStarTriangulation
+    regularFineStarTriangulation
+///
+
+doc ///
+  Key
+    regularFineStarTriangulation
+    (regularFineStarTriangulation, Matrix)
+    [regularFineStarTriangulation, ConeIndex]
+  Headline
+    a regular fine star triangulation of a polytope's boundary
+  Usage
+    star = regularFineStarTriangulation A
+  Inputs
+    A:Matrix
+      whose columns are the boundary points of a polytope
+    ConeIndex => ZZ
+      the column index to use as the cone center; if {\tt null} (default),
+      the cone center is treated as a new point at index
+      {\tt numColumns A}
+  Outputs
+    :List
+      a list of simplices forming a star triangulation, equivalent to
+      {\tt fineStarTriangulation(A, max oneTriangulation(A, Fine => true))}
+  Description
+    Text
+      This is a legacy function, kept so that existing code keeps working.
+      New code should use @TO oneStarTriangulation@, which gives the same
+      triangulation as a Triangulation of $A$ as a vector configuration (the
+      origin is left out), instead of a list; the option {\tt ConeIndex} has no
+      counterpart.
+    Text
+      Convenience wrapper that computes a regular fine triangulation of
+      the points (@TO oneTriangulation@) and then cones each of its
+      boundary simplices to the chosen center.
+    Example
+      A = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1}}
+      regularFineStarTriangulation A
+      T = oneStarTriangulation A
+      sort apply(max T, s -> append(s, numcols A)) == regularFineStarTriangulation A
+  Caveat
+    Returns a {\tt List} of simplices, not a @TO Triangulation@.
+  SeeAlso
+    fineStarTriangulation
+    regularFineTriangulation
+    isStar
+    triangulation
+///
+
+doc ///
+  Key
+    fineStarTriangulation
+    (fineStarTriangulation, Matrix, List)
+    [fineStarTriangulation, ConeIndex]
+  Headline
+    refine a triangulation to a fine star triangulation by coning over a center
+  Usage
+    star = fineStarTriangulation(A, tri)
+  Inputs
+    A:Matrix
+      whose columns are the boundary points of a polytope (and possibly
+      an interior cone center)
+    tri:List
+      a triangulation of the columns of $A$, typically a triangulation
+      of the boundary
+    ConeIndex => ZZ
+      the column index to use as the cone center; if {\tt null} (default),
+      uses {\tt numColumns A}, treating the cone center as a new point
+      to be appended
+  Outputs
+    :List
+      a list of simplices forming a star triangulation centered at the
+      chosen index: each maximal simplex of {\tt tri}, intersected with
+      each facet of $\mathrm{conv}(A)$, is appended with the cone index
+  Description
+    Text
+      This is a legacy function, kept so that existing code keeps working.
+      New code should use @TO oneStarTriangulation@ or @TO starTriangulations@ for
+      star triangulations of a point set $A$ and the origin.  They return
+      Triangulations of $A$ as a vector configuration (the origin is left out),
+      not lists; the list this function returns, for a star triangulation $T$
+      from them, is {\tt apply(max T, s -> append(s, numcols A))}.  There is no
+      replacement for coning over a given triangulation {\tt tri}, or for the
+      option {\tt ConeIndex}.
+    Text
+      Given a triangulation {\tt tri} of (the boundary of) a polytope
+      and an interior cone center, this function refines {\tt tri} into
+      a star triangulation by joining each boundary simplex to the
+      center.  The center is identified by its column index in $A$ (or,
+      by default, treated as a new point at index {\tt numColumns A}).
+    Example
+      A = transpose matrix {{1,1},{-1,1},{-1,-1},{1,-1}}
+      tri = topcomRegularFineTriangulation A
+      fineStarTriangulation(A, tri)
+  Caveat
+    Returns a {\tt List} of simplices, not a @TO Triangulation@; wrap
+    with @TO triangulation@ to attach the configuration matrix.
+  SeeAlso
+    regularFineStarTriangulation
+    isStar
+    triangulation
+///
+
+doc ///
+  Key
+    ConeIndex
+  Headline
+    optional argument: index of the cone center for star triangulations
+  Description
+    Text
+      This option is only used by legacy functions (see @TO fineStarTriangulation@).
+    Text
+      Used by @TO fineStarTriangulation@ and
+      @TO regularFineStarTriangulation@ to specify which column of the
+      input matrix should serve as the cone center.  If {\tt null}
+      (the default), the functions treat the cone center as a new
+      point at index {\tt numColumns A}; otherwise the value must be
+      an integer in $0, \ldots, n$, where $n$ is the number of columns.
+  SeeAlso
+    fineStarTriangulation
+    regularFineStarTriangulation
+///
+
+doc ///
+  Key
+    flips
+    (flips, Triangulation)
+    [flips, RegularOnly]
+  Headline
+    legal bistellar flips of a triangulation, computed via topcom
+  Usage
+    flips T
+  Inputs
+    T:Triangulation
+    RegularOnly => Boolean
+      restrict to flips between regular triangulations (default true)
+  Outputs
+    :List
+      of circuit pairs $\{neg, pos\}$, one per legal bistellar flip of $T$
+  Description
+    Text
+      This is a legacy function, kept so that existing code keeps working.
+      New code should use @TO neighbors@: the circuits {\tt (neighbors(T, Fine => false))/first}
+      are those of {\tt flips(T, RegularOnly => false)} (the two sides can be in
+      the other order), and {\tt neighbors} also gives the triangulations after
+      each flip.  Note that {\tt Fine} is {\tt true} by default in
+      {\tt neighbors}: then only the flips keeping the support are given.
+    Text
+      This is a thin wrapper around @TO "Topcom::topcomFlips"@.  Unlike
+      @TO flipCandidates@, which returns every circuit on a codim-2 wall
+      of $T$ (not all of which are flippable), this function returns only
+      the circuits that correspond to a legal bistellar flip of $T$,
+      including support-changing flips.
+    Example
+      A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
+      T = regularFineTriangulation A
+      flips T
+  Caveat
+    The option {\tt RegularOnly} (topcom's {\tt points2flips --regular}) does not
+    seem to restrict the flips: in the example, {\tt flips T} and
+    {\tt flips(T, RegularOnly => false)} are the same, and the flip along
+    $\{\{1,5\},\{0,3\}\}$ gives a triangulation that is not regular.
+  SeeAlso
+    flipCandidates
+    bistellarFlip
+    neighbors
+    "Topcom::topcomFlips"
 ///
 
 -*
@@ -4380,9 +4478,50 @@ TEST /// -- test of the same points, but now as vector configurations.
  P2 = polar P
  A1 = vertices P2
  LP = matrix{select(latticePoints P2, x -> x != 0)}
+
+ -- Let's consider all FRST's first
+ fans = simplicialFans LP;
+ frst = select(fans, refinesFaceFan);
+ assert(#fans == 59 and #frst == 16)
+
+ t = oneSimplicialFan LP
+ assert(isFine t and isRegularTriangulation t and refinesFaceFan t)
+ assert member(t, fans)
+ member(t, frst)
+
+ stars = starTriangulations LP;
+ #stars == 16
+ assert(set stars === set frst)
+
+ ts = oneStarTriangulation LP;
+ assert(ts == t)
+ refinesFaceFan ts
+ 
+ tris = triangulations(LP, Fine => true, RegularOnly => true);
+ assert(#tris == 731)
+ assert(# select(tris, isStar) == 16)
+
+ tris2 = triangulations(LP, Fine => true, RegularOnly => false);
+ # select(tris2, isRegularTriangulation) == 731
+ assert(#tris2 == 741)
+
+ select(tris2, isStar)
+ ts = oneStarTriangulation LP
+ ts == t
+
+ fans = simplicialFans LP;
+ T1 = starTriangulations(LP);
+ # select(tris, refinesFaceFan) -- FAILS?
+
+ elapsedTime fans2 = simplicialFans(LP, Limit => 1000);
+ assert(set fans === set fans2)
+
+ for i from 1 to 10 list randomSimplicialFan LP
+
+ oneTriangulation LP
+ -- Remove below this line soon
  numTriangulations(LP, Fine => true) == 731
  elapsedTime tris = allTriangulations(LP, Fine=>true);
- #tris == 731
  numTriangulations(LP)
  allTriangulations(LP);
  

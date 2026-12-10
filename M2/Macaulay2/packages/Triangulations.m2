@@ -6523,131 +6523,193 @@ restart
   netList annotatedFaces Q
   A = transpose matrix rays Q
   A1 = A | transpose matrix{{0,0,0,0}}
-  t1 = oneTriangulation(A, Homogenize => true, Fine => true, RegularOnly => true);
+  t1 = oneTriangulation(A, Homogenize => true, Fine => true);
     assert isWellDefined t1
     assert isFine t1
     assert isRegularTriangulation t1
-  t2 = oneTriangulation(A, Homogenize => true, Fine => true, RegularOnly => false);
-    assert(t1 === t2) -- not necessary, but holds
-  t3 = oneTriangulation(A, Homogenize => true, Fine => false);
-    assert(isWellDefined t3)
+  t2 = oneTriangulation(A, Homogenize => true, Fine => false);
+    assert isWellDefined t2
+    isFine t2 -- can be true or false
 
-  t4 = oneStarFan(A, Fine => true)
+  t3 = oneStarFan A -- an FRST
+    isRegularTriangulation t3
+
+  t4 = oneTriangulation A1
     isRegularTriangulation t4
+    isFine t4
+  oneStarFan A === oneSimplicialFan A -- these are the same.  Not sure they need to be...
 
-  -- this should be all fan triangulations
+   -- this should be all fan triangulations
   T1 = elapsedTime triangulations(A, Homogenize => false, Fine => false, RegularOnly => false); -- 2.6 sec
   assert(#T1 == 7943)
   elapsedTime T1part = partition(isRegularTriangulation, T1); -- expensive still: 26.6 sec, now 7.5 sec
   T1reg = T1part#true;
   T1irreg = T1part#false;
-  #T1reg == 5539
-  #T1irreg == 2404
+  assert(#T1reg == 5539)
+  assert(#T1irreg == 2404)
   elapsedTime T1regfine = partition(isFine, T1reg); -- short
   T1rf = T1regfine#true;
-  #T1rf == 1496
+  assert(#T1rf == 1496)
   T1rnf = T1regfine#false;
-  #T1rnf == 4043
+  assert(#T1rnf == 4043)
 
   elapsedTime T1frst = select(T1rf, refinesFaceFan); -- 7.0 sec, now .095 sec.
-  #T1frst == 188
+  assert(#T1frst == 188)
   
-  T2 = elapsedTime triangulations(A, Homogenize => false, Fine => false, RegularOnly => true); -- 49.9 sec, now 15.3 sec
+  T2 = elapsedTime triangulations(A, Homogenize => false, Fine => false, RegularOnly => true); -- 49.9 sec, now 15.3 sec, now 4.4 sec
   assert(#T2 == 5539)
   assert(#T2 == #T1reg)
   elapsedTime T3 = select(T2, refinesFaceFan); -- 21.3 sec, now .18 sec
   assert(#T3 == 435)
 
-  T4 = elapsedTime triangulations(A, Homogenize => false, Fine => true, RegularOnly => true); -- 6.4 sec, now 3.6 sec
+  T4 = elapsedTime triangulations(A, Homogenize => false, Fine => true, RegularOnly => true); -- 6.4 sec, now 3.6 sec, now 1.4 sec
   assert(#T4 === 1496)
   elapsedTime T5 = select(T4, refinesFaceFan); -- 5.5 sec, now .07 sec
   assert(#T5 === 188)
 
-  T6 = elapsedTime triangulations(A, Homogenize => false, Fine => true, RegularOnly => false); -- 1.2 sec
+  T6 = elapsedTime triangulations(A, Homogenize => false, Fine => true, RegularOnly => false); -- 1.2 sec, now .42 sec
   assert(#T6 == 2776)
   elapsedTime T6r = select(T6, isRegularTriangulation); -- 5.5 sec, now 2.6 sec
   assert(#T6r == 1496)
-  assert(T6r/max//sort === T1rf/max//sort) -- why is this slow??
+  assert(T6r/max//sort === T1rf/max//sort)
   elapsedTime T6frst = select(T6r, refinesFaceFan); -- 6.6 sec, now .06
   assert(#T6frst === 188)
   assert(T6frst/max//sort === T5/max//sort)
 
   -- FRST's
-  elapsedTime T7 = starFans(A); -- 7.2 sec
+  elapsedTime T7 = starFans(A); -- 7.2 sec, now .78 sec
   assert(#T7 == 188)
-  elapsedTime T8 = starFans(A, Fine => false); -- 11.2 sec
-  #T8 == 435
+  elapsedTime T8 = starFans(A, Fine => false); -- 11.2 sec, now 1.9 sec
+  assert(#T8 == 435)
 
   -- FRVT's
-  elapsedTime T9 = simplicialFans A;-- 5.4 sec -- probably the exact computyation as T4., now 3.6
-  #T9 == 1496
+  elapsedTime T9 = simplicialFans A;-- 5.4 sec -- probably the exact computation as T4., now 3.6, now 1.6 sec
+  assert(#T9 == 1496)
   elapsedTime # select(T9, refinesFaceFan) -- 5.2 sec, now 0.08 sec
   assert(oo == 188)
   
-  elapsedTime T10 = simplicialFans(A, Limit => 1500); -- 9.2 sec, now 7.8 sec
-  #T10 == 1496
+  elapsedTime T10 = simplicialFans(A, Limit => 1500); -- 9.2 sec, now 7.8 sec, now 6.1 sec
+  assert(#T10 == 1496)
 
   elapsedTime T11 = simplicialFans(A, Fine => false, Limit => 6000); -- 46.0 sec, now 38.0 sec
-  #T11 == 5539
+  assert(#T11 == 5539)
   
   elapsedTime T12 = starFans(A, Limit => 200); -- 1.2 sec
-  #T12 == 188
-  T2/max//sort === T9/max//sort -- really slow... ?? THis is now messed up?
+  assert(#T12 == 188)
+  assert(T4/max//sort === T9/max//sort)
 
   elapsedTime t = first starFans(A, Limit => 1);
   t//max//sort === (oneStarFan A)//max//sort -- these don't need to be the same.
 
   -- functions from StringTorics which call stuff here.
-  s1 = triangulation(rays Q, findOneFRST Q)
+  s1 = findOneFRST Q
   isWellDefined s1
-  elapsedTime S1 = findAllFRSTs Q; -- 7.1 sec
-  #S1 == 188
+  elapsedTime S1 = findAllFRSTs Q; -- 7.1 sec, now .93 sec
+  assert(#S1 == 188)
 
-  elapsedTime S2 = findAllFRVTs Q; -- 19.6 sec
-  #S2 == 1496 - 188
+  elapsedTime S2 = findAllFRVTs Q; -- 19.6 sec, now 1.8 sec
+  assert(#S2 == 1496 - 188)
 
-  elapsedTime for s in S1 list isWellDefined triangulation(rays Q, s) -- 16.6 sec, now 2.9 sec
+  elapsedTime S1/isWellDefined -- 16.6 sec, now 2.9 sec
+
   -- problem: findAllSimplicialFans calls on NormalToricVarieties for isProjective, which is quite slow (but measure that).
   elapsedTime S3 = findAllSimplicialFans(transpose matrix rays Q, RegularOnly => false); --.7 sec
+  elapsedTime S4 = findAllSimplicialFans(transpose matrix rays Q); --.7 sec
   assert(#S3 === 2776) -- not sure if this is correct, but if it changes, we should know!
-  elapsedTime S3regtopcom = for s in S3 list elapsedTime if isRegularTriangulation triangulation(rays Q, s) then s else continue; -- about 5-10 times slower than the next line, probably
+  assert(#S4 == 1496)
+  elapsedTime S3reg = for s in S3 list if isRegularTriangulation triangulation(rays Q, s) then s else continue; -- 17.9 sec
+  elapsedTime S3regtopcom = for s in S3 list if isRegularTriangulation(triangulation(rays Q, s), Strategy => Topcom) then s else continue; -- 64.4 sec
 
+  U1 = elapsedTime triangulations(A1, Fine => false, RegularOnly => false); -- 1.7 sec
+  U2 = elapsedTime triangulations(A1, Fine => false, RegularOnly => true); -- 9.5 sec
+  U3 = elapsedTime triangulations(A1, Fine => true, RegularOnly => false); -- 1.2 sec
+  U4 = elapsedTime triangulations(A1, Fine => true, RegularOnly => true); -- 6.3 sec
+  U3b = elapsedTime triangulations(A1, Fine => true, RegularOnly => false, Limit => 10000); -- 27.3 sec
+  assert(#U1 == 11071)
+  assert(#U2 == 8529)
+  assert(#U3 == 6106)
+  assert(#U4 == 4226)
+  # select(U1, isStar) == 535
+  # select(U2, isStar) == 435
+  # select(U3, isStar) == 250
+  # select(U4, isStar) == 188 -- FRST's of Q
+  elapsedTime # select(U3, t -> isStar t and isRegularTriangulation t) == 188 -- .5 sec to get all FRST's this way
+  elapsedTime starFans A; -- 1.3 sec
+  elapsedTime starFans(A, Limit => 5000); -- .87 sec
 
-  elapsedTime S3reg = for s in S3 list if isRegularTriangulation(triangulation(rays Q, s), Strategy => Engine) then s else continue; -- 93 sec, now 19.5 sec
+  elapsedTime simplicialFans A; -- 2.2 sec
+  assert(#oo == 1496)
 
-  elapsedTime S3 = findAllFRVTs Q;
-  methods findAllFRVTs
-  options findAllFRVTs
+  elapsedTime simplicialFans(A, Fine => true, RegularOnly => false); -- .5 sec
+  elapsedTime # select(oo, t -> refinesFaceFan t and isRegularTriangulation t)
 
-    "makeFine"
-    
-  -- do we need these? 
-  regularFineStarTriangulation A
-  regularFineFanTriangulation A
+  -- Check: are these correct, which do we want?
+  A = matrix entries A
+  elapsedTime G = flipGraph A; -- 1.7 sec
+  assert((#G.Triangulations, #G.Edges) == (796, 2283)) -- no idea if this is correct...
 
-    "triangulations",  
-    "flipGraph",
-    
-    "simplicialFans",
-    "starFans",
+  A = matrix entries A
+  elapsedTime G1 = flipGraph(A, Fine => false, RegularOnly => true); -- 4.7 sec
+  assert((#G1.Triangulations, #G1.Edges) == (1545, 4873))
 
-    "oneTriangulation",
-    "oneStarFan",    
-    "oneSimplicialFan",
+  A = matrix entries A
+  elapsedTime G2 = flipGraph(A, Fine => true, RegularOnly => true); -- 2.9 sec
+  assert((#G2.Triangulations, #G2.Edges) == (762, 2137))
 
+  -- random ones
+  A = matrix entries A
+  T = randomSimplicialFan A
+  elapsedTime for i from 1 to 100 list (T = randomSimplicialFan T; T); -- 11.1 sec
+  # unique oo == 96
+  elapsedTime # simplicialFans A == 1496 -- 1.9 sec
+  elapsedTime # simplicialFans(A, RegularOnly => true, Fine => true) -- 1.9 sec
 
-    
-    "allTriangulations",
-    "generateTriangulations",
-    "regularFineTriangulation", -- of a point set
-    "regularFineStarTriangulation", -- of a point set, with origin added
-    "regularFineFanTriangulation",-- of a vector configuration (non-acyclic, or acyclic).
-    "someTriangulation",
-    "fineStarTriangulation", -- don't really need this?
+  A = matrix entries A
+  T = randomSimplicialFan(A, RegularOnly => true, Fine => true)
+  elapsedTime ts = for i from 1 to 100 list (T = randomSimplicialFan(T, RegularOnly => true, Fine => true); T); -- 11.1 sec
+  tally(ts/isFine) -- all true
+  elapsedTime tally(ts/isWellDefined) -- 2.2 sec, all true
+  tally(ts/isRegularTriangulation) -- all true
 
-  elapsedTime T1s = generateTriangulations(A, Homogenize => false, Limit => 50000); -- 9.8 sec
+  -- TODO: test the secondary cone/fan/regularity of this example...
+  options secondaryCone
+  secondaryCone T
+  regularTriangulationWeights T
+  coneInteriorLatticePoint secondaryCone T
 ///
 
+"TEST"
+/// -- this is an example done by hand for the path between regular triangulations.
+restart
+  needsPackage "Triangulations"
+  -- needsPackage "ReflexivePolytopesDB"
+  -- needsPackage "StringTorics"
+  -- tope = (kreuzerSkarke 3)_15
+  -- tope = KSEntry "4 7  M:74 7 N:8 7 H:3,63 [-120] id:15
+  --    1   0   0   0  -3  -3   3
+  --    0   1   1   1   1  -2  -2
+  --    0   0   3   0   3   0  -6
+  --    0   0   0   3  -3  -6   6"
+  -- Q = reflexive tope
+  raysQ = {
+      {-1, -1, 0, 0},
+      {-1, -1, 0, 1},
+      {-1, -1, 1, 1},
+      {-1, 2, -1, 0},
+      {0, -1, 0, 0},
+      {1, -1, 1, 0},
+      {1, 2, -1, -1}}
+  A = transpose matrix raysQ
+  A1 = A | transpose matrix{{0,0,0,0}}
+
+  Ts = simplicialFans A -- 8 regular fine fan triangulations, 2 don't refine face fan.
+  Ts/refinesFaceFan//tally
+  Ts = starFans A -- 6 of these (FRST's)
+  Ts/refinesFaceFan
+  T2 = simplicialFans(A, Fine => true, RegularOnly => false) -- 10 here...
+  T2/ isRegularTriangulation
+  
+///
 end----------------------------------------------------
 
 -- in use for other M2: fix/issue-6404, run this on top of that

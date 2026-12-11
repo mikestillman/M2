@@ -162,6 +162,7 @@ set(SRCLIST
   cytools/lattice_points
   cytools/lattice-points-normaliz
   cytools/cone-interior-point
+  cytools/regular-triangulation
   BasicPoly
   BasicPolyList
   BasicPolyListParser
@@ -503,6 +504,7 @@ if(BUILD_TESTING)
     unit-tests/MatrixIOTest.cpp
     unit-tests/fromStream.cpp
     unit-tests/LatticePointsTest.cpp
+    unit-tests/RegularTriangulationTest.cpp
     unit-tests/testMain.cpp # not needed, except for GC_INIT
 
     unit-tests/OverflowTest.cpp

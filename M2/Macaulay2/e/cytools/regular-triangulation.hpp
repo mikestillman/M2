@@ -46,16 +46,29 @@ namespace M2::cytools {
 // The triangulation need not be fine: points lifted above the lower hull are
 // in no cell.
 //
-// All arithmetic is exact (__int128).  Throws
-//   std::invalid_argument  if the sizes are inconsistent, r < 1, n < r,
-//                          or (P1) or (P3) fails;
-//   std::overflow_error    if the entries are too large for the 128-bit
-//                          bound (see the .cpp file).
-std::vector<std::vector<int>> regularTriangulation(int r,
-                                                   int n,
-                                                   const std::vector<int64_t>& V,
-                                                   int k,
-                                                   const std::vector<int64_t>& H);
+// All arithmetic is exact.  `arith` selects it:
+//   Automatic : __int128 if the compiler provides it and an a priori bound
+//               (see the .cpp file) shows that no intermediate value can
+//               overflow; FLINT fmpz otherwise.  This is the normal choice.
+//   Int128    : __int128; throws std::overflow_error if the bound fails, and
+//               std::invalid_argument if __int128 is not available.
+//   Fmpz      : FLINT fmpz always.
+// Int128 and Fmpz exist so that tests can run both code paths.
+//
+// Throws std::invalid_argument if the sizes are inconsistent, r < 1, n < r,
+// or (P1) or (P3) fails.
+enum class RegularTriangulationArithmetic { Automatic, Int128, Fmpz };
+
+std::vector<std::vector<int>> regularTriangulation(
+    int r,
+    int n,
+    const std::vector<int64_t>& V,
+    int k,
+    const std::vector<int64_t>& H,
+    RegularTriangulationArithmetic arith = RegularTriangulationArithmetic::Automatic);
+
+// Whether __int128 is available in this build.
+bool regularTriangulationHasInt128();
 
 }  // namespace M2::cytools
 

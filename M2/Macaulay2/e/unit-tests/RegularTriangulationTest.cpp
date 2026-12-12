@@ -10,6 +10,8 @@
 //   - complete fans: every codimension-1 face lies in exactly two cells, on
 //     opposite sides;
 //   - the one-call FRST (heights (1; h)) equals the per-facet computation.
+// Every call goes through both arithmetics (__int128, when available and
+// within its bound, and FLINT fmpz), which must agree.
 
 #include <algorithm>
 #include <cstdint>
@@ -25,6 +27,8 @@
 #include "cytools/regular-triangulation.hpp"
 
 using M2::cytools::regularTriangulation;
+using M2::cytools::RegularTriangulationArithmetic;
+using M2::cytools::regularTriangulationHasInt128;
 
 namespace {
 
@@ -32,9 +36,10 @@ using Cells = std::vector<std::vector<int>>;
 using Column = std::vector<int64_t>;
 
 // Calls regularTriangulation with V given as a list of columns and H as a
-// list of height levels.
-Cells regTri(const std::vector<Column>& cols,
-             const std::vector<std::vector<int64_t>>& levels)
+// list of height levels, with the given arithmetic.
+Cells regTriWith(RegularTriangulationArithmetic arith,
+                 const std::vector<Column>& cols,
+                 const std::vector<std::vector<int64_t>>& levels)
 {
   const int n = static_cast<int>(cols.size());
   const int r = static_cast<int>(cols[0].size());
@@ -43,7 +48,27 @@ Cells regTri(const std::vector<Column>& cols,
     for (int i = 0; i < r; i++) V[i * n + j] = cols[j][i];
   std::vector<int64_t> H;
   for (const auto& lev : levels) H.insert(H.end(), lev.begin(), lev.end());
-  return regularTriangulation(r, n, V, static_cast<int>(levels.size()), H);
+  return regularTriangulation(r, n, V, static_cast<int>(levels.size()), H, arith);
+}
+
+// The same, with the default (Automatic) arithmetic.  Also runs the fmpz
+// path, and the __int128 path if it applies, and checks that all agree.
+Cells regTri(const std::vector<Column>& cols,
+             const std::vector<std::vector<int64_t>>& levels)
+{
+  Cells T = regTriWith(RegularTriangulationArithmetic::Automatic, cols, levels);
+  EXPECT_EQ(regTriWith(RegularTriangulationArithmetic::Fmpz, cols, levels), T);
+  if (regularTriangulationHasInt128())
+    {
+      try
+        {
+          EXPECT_EQ(regTriWith(RegularTriangulationArithmetic::Int128, cols, levels), T);
+      } catch (const std::overflow_error&)
+        {
+          // outside the __int128 bound: only fmpz applies
+        }
+    }
+  return T;
 }
 
 // Determinant of the matrix with the given columns (small entries only).
@@ -341,12 +366,70 @@ TEST(RegularTriangulation, Errors)
                std::invalid_argument);
   EXPECT_THROW(regularTriangulation(2, 2, {1, 0, 0, 1}, 1, {0}),
                std::invalid_argument);
-  // too large for 128 bits
+  // too large for the __int128 bound: an error only if __int128 is forced
   const int64_t big = int64_t(1) << 40;
-  EXPECT_THROW(regTri({{1, 0, 0, 0}, {1, big, 0, 0}, {1, 0, big, 0},
-                       {1, 0, 0, big}, {1, big, big, big}},
-                      {}),
-               std::overflow_error);
-  // ... but heights alone may be large
-  EXPECT_NO_THROW(regTri(square, {{0, 0, 0, big}}));
+  std::vector<Column> bigCols = {{1, 0, 0, 0}, {1, big, 0, 0}, {1, 0, big, 0},
+                                 {1, 0, 0, big}, {1, big, big, big}};
+  if (regularTriangulationHasInt128())
+    EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, bigCols, {}),
+                 std::overflow_error);
+  else
+    EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, bigCols, {}),
+                 std::invalid_argument);
+  EXPECT_NO_THROW(regTri(bigCols, {}));
+  // heights alone may be large and stay within the bound
+  if (regularTriangulationHasInt128())
+    EXPECT_NO_THROW(
+        regTriWith(RegularTriangulationArithmetic::Int128, square, {{0, 0, 0, big}}));
+}
+
+TEST(RegularTriangulation, LargeEntriesUseFmpz)
+{
+  // Scaling all of V and H by the same t > 0 does not change the output
+  // (each f_{S,q} is multiplied by t, and the index level is unchanged).
+  // With t = 2^40 the minors are far beyond 128 bits, so Automatic uses
+  // fmpz; the answer must equal the one for t = 1.
+  constexpr int64_t t = int64_t(1) << 40;
+  std::mt19937 gen(4242);
+  std::uniform_int_distribution<int> coord(-2, 2), ht(0, 2);
+  auto scale = [](std::vector<Column> cols) {
+    for (auto& c : cols)
+      for (auto& x : c) x *= t;
+    return cols;
+  };
+  auto scaleH = [](std::vector<std::vector<int64_t>> H) {
+    for (auto& lev : H)
+      for (auto& x : lev) x *= t;
+    return H;
+  };
+  // the cube, with heights giving ties
+  const auto C = cube();
+  if (regularTriangulationHasInt128())
+    EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, scale(C), {}),
+                 std::overflow_error);
+  for (const auto& H : std::vector<std::vector<std::vector<int64_t>>>{
+           {}, {{0, 0, 0, 0, 0, 0, 1, 1}}, {{0, 3, 1, 7, 2, 9, 4, 1}}})
+    EXPECT_EQ(regTri(scale(C), scaleH(H)), regTri(C, H));
+  // random configurations
+  for (int trial = 0; trial < 10; trial++)
+    {
+      std::set<Column> seen;
+      std::vector<Column> cols;
+      while (cols.size() < 8)
+        {
+          Column p = {1, coord(gen), coord(gen), coord(gen)};
+          if (seen.insert(p).second) cols.push_back(p);
+        }
+      std::vector<int64_t> h(cols.size());
+      for (auto& x : h) x = ht(gen);
+      Cells T;
+      try
+        {
+          T = regTri(cols, {h});
+      } catch (const std::invalid_argument&)
+        {
+          continue;  // rank < 4
+        }
+      EXPECT_EQ(regTri(scale(cols), scaleH({h})), T);
+    }
 }

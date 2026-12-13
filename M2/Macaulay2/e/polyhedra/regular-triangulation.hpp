@@ -50,13 +50,13 @@ namespace M2::polyhedra {
 //   Automatic : __int128 if the compiler provides it and an a priori bound
 //               (see the .cpp file) shows that no intermediate value can
 //               overflow; FLINT fmpz otherwise.  This is the normal choice.
-//   Int128    : __int128; throws std::overflow_error if the bound fails, and
-//               std::invalid_argument if __int128 is not available.
+//   Int128    : __int128; throws exc::overflow_exception if the bound fails,
+//               and exc::engine_error if __int128 is not available.
 //   Fmpz      : FLINT fmpz always.
 // Int128 and Fmpz exist so that tests can run both code paths.
 //
-// Throws std::invalid_argument if the sizes are inconsistent, r < 1, n < r,
-// or (P1) or (P3) fails.
+// Throws exc::engine_error (exceptions.hpp) if the sizes are inconsistent,
+// r < 1, n < r, or (P1) or (P3) fails.
 enum class RegularTriangulationArithmetic { Automatic, Int128, Fmpz };
 
 std::vector<std::vector<int>> regularTriangulation(

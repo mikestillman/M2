@@ -18,12 +18,12 @@
 #include <map>
 #include <random>
 #include <set>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "exceptions.hpp"
 #include "polyhedra/regular-triangulation.hpp"
 
 using M2::polyhedra::regularTriangulation;
@@ -63,7 +63,7 @@ Cells regTri(const std::vector<Column>& cols,
       try
         {
           EXPECT_EQ(regTriWith(RegularTriangulationArithmetic::Int128, cols, levels), T);
-      } catch (const std::overflow_error&)
+      } catch (const exc::overflow_exception&)
         {
           // outside the __int128 bound: only fmpz applies
         }
@@ -357,25 +357,25 @@ TEST(RegularTriangulation, Errors)
 {
   // repeated column
   EXPECT_THROW(regTri({{1, 0, 0}, {1, 1, 0}, {1, 0, 0}, {1, 0, 1}}, {}),
-               std::invalid_argument);
+               exc::engine_error);
   // rank < r
   EXPECT_THROW(regTri({{1, 0, 0}, {1, 1, 0}, {1, 2, 0}}, {}),
-               std::invalid_argument);
+               exc::engine_error);
   // sizes
   EXPECT_THROW(regularTriangulation(2, 2, {1, 0, 0}, 0, {}),
-               std::invalid_argument);
+               exc::engine_error);
   EXPECT_THROW(regularTriangulation(2, 2, {1, 0, 0, 1}, 1, {0}),
-               std::invalid_argument);
+               exc::engine_error);
   // too large for the __int128 bound: an error only if __int128 is forced
   const int64_t big = int64_t(1) << 40;
   std::vector<Column> bigCols = {{1, 0, 0, 0}, {1, big, 0, 0}, {1, 0, big, 0},
                                  {1, 0, 0, big}, {1, big, big, big}};
   if (regularTriangulationHasInt128())
     EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, bigCols, {}),
-                 std::overflow_error);
+                 exc::overflow_exception);
   else
     EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, bigCols, {}),
-                 std::invalid_argument);
+                 exc::engine_error);
   EXPECT_NO_THROW(regTri(bigCols, {}));
   // heights alone may be large and stay within the bound
   if (regularTriangulationHasInt128())
@@ -406,7 +406,7 @@ TEST(RegularTriangulation, LargeEntriesUseFmpz)
   const auto C = cube();
   if (regularTriangulationHasInt128())
     EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, scale(C), {}),
-                 std::overflow_error);
+                 exc::overflow_exception);
   for (const auto& H : std::vector<std::vector<std::vector<int64_t>>>{
            {}, {{0, 0, 0, 0, 0, 0, 1, 1}}, {{0, 3, 1, 7, 2, 9, 4, 1}}})
     EXPECT_EQ(regTri(scale(C), scaleH(H)), regTri(C, H));
@@ -426,7 +426,7 @@ TEST(RegularTriangulation, LargeEntriesUseFmpz)
       try
         {
           T = regTri(cols, {h});
-      } catch (const std::invalid_argument&)
+      } catch (const exc::engine_error&)
         {
           continue;  // rank < 4
         }

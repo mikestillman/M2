@@ -7,10 +7,11 @@
 
 #include <cmath>
 #include <cstdlib>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "exceptions.hpp"  // for exc::engine_error, exc::overflow_exception
 
 namespace M2::polyhedra {
 
@@ -199,7 +200,7 @@ class RegularTriangulationComputation
         for (int j = i + 1; j < mR; j++) S[j] = S[j - 1] + 1;
       }
     if (not someBasis)
-      throw std::invalid_argument(
+      throw exc::engine_error(
           "regularTriangulation: the vectors do not span ZZ^r (rank < r)");
     return cells;
   }
@@ -400,13 +401,13 @@ std::vector<std::vector<int>> regularTriangulation(
     RegularTriangulationArithmetic arith)
 {
   if (r < 1 or n < r or k < 0)
-    throw std::invalid_argument(
+    throw exc::engine_error(
         "regularTriangulation: expected r >= 1, n >= r, k >= 0");
   if (V.size() != static_cast<size_t>(r) * n)
-    throw std::invalid_argument(
+    throw exc::engine_error(
         "regularTriangulation: V should have r*n entries");
   if (H.size() != static_cast<size_t>(k) * n)
-    throw std::invalid_argument(
+    throw exc::engine_error(
         "regularTriangulation: H should have k*n entries");
   for (int j1 = 0; j1 < n; j1++)
     for (int j2 = j1 + 1; j2 < n; j2++)
@@ -417,7 +418,7 @@ std::vector<std::vector<int>> regularTriangulation(
                        == V[static_cast<size_t>(i) * n + j2])
           i++;
         if (i == r)
-          throw std::invalid_argument("regularTriangulation: columns "
+          throw exc::engine_error("regularTriangulation: columns "
                                       + std::to_string(j1) + " and "
                                       + std::to_string(j2) + " are equal");
       }
@@ -431,11 +432,11 @@ std::vector<std::vector<int>> regularTriangulation(
     return RegularTriangulationComputation<Int128Arithmetic>(r, n, V, k, H)
         .compute();
   if (arith == RegularTriangulationArithmetic::Int128)
-    throw std::overflow_error(
+    throw exc::overflow_exception(
         "regularTriangulation: entries too large for 128-bit arithmetic");
 #else
   if (arith == RegularTriangulationArithmetic::Int128)
-    throw std::invalid_argument(
+    throw exc::engine_error(
         "regularTriangulation: __int128 is not available");
 #endif
   return RegularTriangulationComputation<FmpzArithmetic>(r, n, V, k, H)

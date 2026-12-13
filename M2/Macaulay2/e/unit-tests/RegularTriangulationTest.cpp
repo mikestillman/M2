@@ -1,4 +1,4 @@
-// Tests for M2::cytools::regularTriangulation (cytools/regular-triangulation.hpp):
+// Tests for M2::cytools::regularTriangulation (polyhedra/regular-triangulation.hpp):
 // regular triangulations of point and vector configurations from height
 // levels, with the symbolic index tie-break.
 //
@@ -24,7 +24,7 @@
 
 #include <gtest/gtest.h>
 
-#include "cytools/regular-triangulation.hpp"
+#include "polyhedra/regular-triangulation.hpp"
 
 using M2::cytools::regularTriangulation;
 using M2::cytools::RegularTriangulationArithmetic;

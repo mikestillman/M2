@@ -162,7 +162,7 @@ set(SRCLIST
   cytools/lattice_points
   cytools/lattice-points-normaliz
   cytools/cone-interior-point
-  cytools/regular-triangulation
+  polyhedra/regular-triangulation
   BasicPoly
   BasicPolyList
   BasicPolyListParser

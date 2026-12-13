@@ -1,6 +1,6 @@
 // Copyright 2026.  The Macaulay2 authors.
 
-#include "cytools/regular-triangulation.hpp"
+#include "polyhedra/regular-triangulation.hpp"
 
 #include <flint/flint.h>  // for slong, ulong, WORD_MIN, WORD_MAX
 #include <flint/fmpz.h>   // for fmpz, fmpz_init, fmpz_clear, fmpz_fmms, ...

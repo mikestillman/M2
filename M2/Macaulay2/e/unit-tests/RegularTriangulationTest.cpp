@@ -19,13 +19,17 @@
 #include <map>        // for std::map
 #include <random>     // for std::mt19937, std::uniform_int_distribution
 #include <set>        // for std::set
+#include <stdexcept>  // for std::invalid_argument
+#include <string>     // for std::string
 #include <utility>    // for std::swap
 #include <vector>     // for std::vector
 
 #include <gtest/gtest.h>      // for TEST, EXPECT_*, ASSERT_*
 #include <M2/math-include.h>  // for mpz_t, and mpz arithmetic
 
+#include "error.h"                              // for error, error_message
 #include "exceptions.hpp"                       // for exc::engine_error, exc::overflow_exception
+#include "interface/polyhedra.h"                // for rawRegularTriangulation
 #include "matrices/matrix-con.hpp"              // for MatrixConstructor
 #include "matrices/matrix.hpp"                  // for Matrix (n_rows, n_cols, elem, get_ring)
 #include "polyhedra/regular-triangulation.hpp"  // for regularTriangulation, RegularTriangulationArithmetic,
@@ -451,18 +455,31 @@ TEST(RegularTriangulation, LargeEntriesUseFmpz)
 
 namespace {
 
-// A matrix over ZZ (or over R) with small entries, given by its rows; ncols is
-// needed when there are no rows.  (Entries are int, since from_long takes a
-// long, which may be 32 bits; large entries are made with mpz, as in
-// powerOfTwoMatrix.)
+// A matrix over ZZ (or over R) with small entries, given by its rows, which
+// must all have the same length (at least one row; see zeroRowMatrix).
+// (Entries are int, since from_long takes a long, which may be 32 bits;
+// large entries are made with mpz, as in powerOfTwoMatrix.)
 const Matrix* makeMatrix(const std::vector<std::vector<int>>& rows,
-                         int ncols,
                          const Ring* R = globalZZ)
 {
-  MatrixConstructor mat(R->make_FreeModule(static_cast<int>(rows.size())), ncols);
+  if (rows.empty())
+    throw std::invalid_argument("makeMatrix: no rows; use zeroRowMatrix");
+  const size_t ncols = rows[0].size();
+  for (const auto& row : rows)
+    if (row.size() != ncols)
+      throw std::invalid_argument("makeMatrix: rows of different lengths");
+  MatrixConstructor mat(R->make_FreeModule(static_cast<int>(rows.size())),
+                        static_cast<int>(ncols));
   for (size_t i = 0; i < rows.size(); i++)
-    for (int j = 0; j < ncols; j++)
-      mat.set_entry(static_cast<int>(i), j, R->from_long(rows[i][j]));
+    for (size_t j = 0; j < ncols; j++)
+      mat.set_entry(static_cast<int>(i), static_cast<int>(j), R->from_long(rows[i][j]));
+  return mat.to_matrix();
+}
+
+// The 0 x n matrix over ZZ (e.g. no height levels).
+const Matrix* zeroRowMatrix(int n)
+{
+  MatrixConstructor mat(globalZZ->make_FreeModule(0), n);
   return mat.to_matrix();
 }
 
@@ -497,40 +514,40 @@ const Matrix* powerOfTwoMatrix(int s, unsigned long e, long a)
 TEST(RegularTriangulationMatrix, Examples)
 {
   // the square (Examples 1 and 2 of the notes); rows of V are coordinates
-  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}}, 4);
-  const Matrix* T = regularTriangulation(V, makeMatrix({}, 4));
+  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
+  const Matrix* T = regularTriangulation(V, zeroRowMatrix(4));
   EXPECT_EQ(T->n_rows(), 3);
   EXPECT_EQ(T->get_ring(), globalZZ);
   EXPECT_EQ(matrixColumns(T), (Cells{{0, 1, 2}, {1, 2, 3}}));
-  T = regularTriangulation(V, makeMatrix({{0, 1, 0, 0}}, 4));
+  T = regularTriangulation(V, makeMatrix({{0, 1, 0, 0}}));
   EXPECT_EQ(matrixColumns(T), (Cells{{0, 1, 3}, {0, 2, 3}}));
   // the reflexive polygon fan (Example 3), and invalid heights: no cells
-  const Matrix* W = makeMatrix({{1, 1, 0, -1}, {0, 1, 1, -1}}, 4);
-  T = regularTriangulation(W, makeMatrix({{1, 1, 1, 1}}, 4));
+  const Matrix* W = makeMatrix({{1, 1, 0, -1}, {0, 1, 1, -1}});
+  T = regularTriangulation(W, makeMatrix({{1, 1, 1, 1}}));
   EXPECT_EQ(matrixColumns(T), (Cells{{0, 1}, {0, 3}, {1, 2}, {2, 3}}));
-  T = regularTriangulation(W, makeMatrix({{-1, -1, -1, -1}}, 4));
+  T = regularTriangulation(W, makeMatrix({{-1, -1, -1, -1}}));
   EXPECT_EQ(T->n_rows(), 2);
   EXPECT_EQ(T->n_cols(), 0);
 }
 
 TEST(RegularTriangulationMatrix, Errors)
 {
-  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}}, 4);
+  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
   // H with the wrong number of columns
-  EXPECT_THROW(regularTriangulation(V, makeMatrix({{0, 0, 0}}, 3)),
+  EXPECT_THROW(regularTriangulation(V, makeMatrix({{0, 0, 0}})),
                exc::engine_error);
   // not over ZZ
   const Ring* Fp = Z_mod::create(101);
   EXPECT_THROW(regularTriangulation(
-                   makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}}, 4, Fp),
-                   makeMatrix({}, 4)),
+                   makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}}, Fp),
+                   zeroRowMatrix(4)),
                exc::engine_error);
-  EXPECT_THROW(regularTriangulation(V, makeMatrix({{0, 0, 0, 0}}, 4, Fp)),
+  EXPECT_THROW(regularTriangulation(V, makeMatrix({{0, 0, 0, 0}}, Fp)),
                exc::engine_error);
   // repeated column, rank < r (from the core function)
   EXPECT_THROW(regularTriangulation(
-                   makeMatrix({{1, 1, 1}, {0, 1, 0}, {0, 0, 0}}, 3),
-                   makeMatrix({}, 3)),
+                   makeMatrix({{1, 1, 1}, {0, 1, 0}, {0, 0, 0}}),
+                   zeroRowMatrix(3)),
                exc::engine_error);
   // an entry too large for int64_t (2^70, in H)
   mpz_t z;
@@ -545,9 +562,9 @@ TEST(RegularTriangulationMatrix, Errors)
 TEST(RegularTriangulationMatrix, ToInt64RowMajor)
 {
   using M2::polyhedra::toInt64RowMajor;
-  EXPECT_EQ(toInt64RowMajor(makeMatrix({{1, -2, 3}, {4, 5, -6}}, 3), "M"),
+  EXPECT_EQ(toInt64RowMajor(makeMatrix({{1, -2, 3}, {4, 5, -6}}), "M"),
             (std::vector<int64_t>{1, -2, 3, 4, 5, -6}));
-  EXPECT_TRUE(toInt64RowMajor(makeMatrix({}, 3), "M").empty());
+  EXPECT_TRUE(toInt64RowMajor(zeroRowMatrix(3), "M").empty());
   // the limits: |entry| < 2^63
   EXPECT_EQ(toInt64RowMajor(powerOfTwoMatrix(1, 63, -1), "M"),
             (std::vector<int64_t>{INT64_MAX}));
@@ -557,7 +574,7 @@ TEST(RegularTriangulationMatrix, ToInt64RowMajor)
   EXPECT_THROW(toInt64RowMajor(powerOfTwoMatrix(-1, 63, 0), "M"), exc::engine_error);
   EXPECT_THROW(toInt64RowMajor(powerOfTwoMatrix(1, 100, 0), "M"), exc::engine_error);
   // not over ZZ
-  EXPECT_THROW(toInt64RowMajor(makeMatrix({{1}}, 1, Z_mod::create(7)), "M"),
+  EXPECT_THROW(toInt64RowMajor(makeMatrix({{1}}, Z_mod::create(7)), "M"),
                exc::engine_error);
 }
 
@@ -591,8 +608,59 @@ TEST(RegularTriangulation, Interrupted)
                exc::engine_error);
   EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Fmpz, square, {}),
                exc::engine_error);
-  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}}, 4);
-  EXPECT_THROW(regularTriangulation(V, makeMatrix({}, 4)), exc::engine_error);
+  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
+  EXPECT_THROW(regularTriangulation(V, zeroRowMatrix(4)), exc::engine_error);
   M2::testing::interruptRequested = false;
   EXPECT_EQ(regTri(square, {}), (Cells{{0, 1, 2}, {1, 2, 3}}));
+}
+
+// ===========================================================================
+// The interface function rawRegularTriangulation (interface/polyhedra.h):
+// errors become a null result and an engine error message.
+// ===========================================================================
+
+namespace {
+
+// The engine error message, if there is one (reading it clears it).
+std::string consumeEngineErrorMessage()
+{
+  if (not error()) return "";
+  return std::string(error_message());
+}
+
+}  // namespace
+
+TEST(RegularTriangulationRaw, Example)
+{
+  consumeEngineErrorMessage();
+  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
+  const Matrix* T = rawRegularTriangulation(V, makeMatrix({{0, 1, 0, 0}}));
+  ASSERT_NE(T, nullptr);
+  EXPECT_EQ(matrixColumns(T), (Cells{{0, 1, 3}, {0, 2, 3}}));
+  EXPECT_EQ(consumeEngineErrorMessage(), "");
+}
+
+TEST(RegularTriangulationRaw, ErrorsGiveNull)
+{
+  consumeEngineErrorMessage();
+  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
+  // H with the wrong number of columns
+  EXPECT_EQ(rawRegularTriangulation(V, makeMatrix({{0, 0, 0}})), nullptr);
+  std::string msg = consumeEngineErrorMessage();
+  EXPECT_NE(msg.find("same number of columns"), std::string::npos) << msg;
+  // a repeated column
+  EXPECT_EQ(rawRegularTriangulation(makeMatrix({{1, 1, 1}, {0, 1, 0}, {0, 0, 0}}),
+                                    zeroRowMatrix(3)),
+            nullptr);
+  msg = consumeEngineErrorMessage();
+  EXPECT_NE(msg.find("are equal"), std::string::npos) << msg;
+  // interrupted
+  struct ResetFlag
+  {
+    ~ResetFlag() { M2::testing::interruptRequested = false; }
+  } reset;
+  M2::testing::interruptRequested = true;
+  EXPECT_EQ(rawRegularTriangulation(V, zeroRowMatrix(4)), nullptr);
+  msg = consumeEngineErrorMessage();
+  EXPECT_NE(msg.find("interrupted"), std::string::npos) << msg;
 }

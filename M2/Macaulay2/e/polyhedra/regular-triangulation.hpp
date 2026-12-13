@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <vector>
 
+class Matrix;
+
 namespace M2::polyhedra {
 
 // Regular triangulation of a point or vector configuration from heights,
@@ -69,6 +71,15 @@ std::vector<std::vector<int>> regularTriangulation(
 
 // Whether __int128 is available in this build.
 bool regularTriangulationHasInt128();
+
+// The same, for engine matrices (Automatic arithmetic):
+//   V : r x n over ZZ, columns v_0, ..., v_{n-1};
+//   H : k x n over ZZ, the height levels (k = 0 is allowed).
+// Returns the r x c matrix over ZZ whose columns are the c cells (sorted
+// 0-based indices, in lexicographic order); c = 0 if there are no cells.
+// Throws exc::engine_error if V or H is not over ZZ, the numbers of columns
+// differ, an entry is at least 2^63 in absolute value, or as above.
+const Matrix* regularTriangulation(const Matrix* V, const Matrix* H);
 
 }  // namespace M2::polyhedra
 

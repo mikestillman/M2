@@ -19,6 +19,7 @@ header "// TODO: break apart this file so each piece includes only one:
 #include <interface/monomial.h>
 #include <interface/monomial-ideal.h>
 #include <interface/mutable-matrix.h>
+#include <interface/polyhedra.h>
 #include <interface/random.h>
 #include <interface/ring.h>
 #include <interface/ringelement.h>
@@ -4682,6 +4683,27 @@ export rawConeInteriorPoint(e:Expr):Expr := (
   ) else WrongArg("a raw matrix")
   );
 setupfun("rawConeInteriorPoint",rawConeInteriorPoint);
+
+-- rawRegularTriangulation(V, H): V an r x n matrix over ZZ (columns are the
+-- points or vectors), H a k x n matrix over ZZ (rows are height levels).
+-- Returns the r x c matrix over ZZ whose columns are the cells (0-based
+-- column indices of V).  See e/interface/polyhedra.h.
+export rawRegularTriangulation(e:Expr):Expr := (
+  when e is s:Sequence do (
+  if length(s) == 2 then (
+  when s.0 is wV:RawMatrixCell do (V := wV.p;
+  when s.1 is wH:RawMatrixCell do (H := wH.p;
+    toExpr(Ccode(RawMatrixOrNull,
+      "rawRegularTriangulation(",
+        V, ",", H,
+      ")"
+    ))
+  ) else WrongArg(2, "a raw matrix")
+  ) else WrongArg(1, "a raw matrix")
+  ) else WrongNumArgs(2)
+  ) else WrongNumArgs(2)
+  );
+setupfun("rawRegularTriangulation",rawRegularTriangulation);
 
 -- Local Variables:
 -- compile-command: "echo \"make: Entering directory \\`$M2BUILDDIR/Macaulay2/d'\" && make -C $M2BUILDDIR/Macaulay2/d interface.o "

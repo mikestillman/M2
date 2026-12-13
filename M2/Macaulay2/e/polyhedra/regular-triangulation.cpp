@@ -2,16 +2,18 @@
 
 #include "polyhedra/regular-triangulation.hpp"
 
-#include <flint/flint.h>  // for slong, ulong, WORD_MIN, WORD_MAX
-#include <flint/fmpz.h>   // for fmpz, fmpz_init, fmpz_clear, fmpz_fmms, ...
+#include <flint/flint.h>  // for slong, ulong
+#include <flint/fmpz.h>   // for fmpz, and fmpz arithmetic
 
-#include <cmath>
-#include <cstdlib>
-#include <string>
-#include <utility>
-#include <vector>
+#include <cmath>    // for std::log2, std::fabs
+#include <cstddef>  // for size_t
+#include <string>   // for std::string, std::to_string
+#include <utility>  // for std::swap
+#include <vector>   // for std::vector
 
-#include "exceptions.hpp"  // for exc::engine_error, exc::overflow_exception
+#include "exceptions.hpp"                       // for exc::engine_error, exc::overflow_exception
+#include "matrices/matrix.hpp"                  // for Matrix (n_rows, n_cols)
+#include "polyhedra/zz-matrix-conversions.hpp"  // for toInt64RowMajor, columnsToMatrix
 
 namespace M2::polyhedra {
 
@@ -441,6 +443,19 @@ std::vector<std::vector<int>> regularTriangulation(
 #endif
   return RegularTriangulationComputation<FmpzArithmetic>(r, n, V, k, H)
       .compute();
+}
+
+const Matrix* regularTriangulation(const Matrix* V, const Matrix* H)
+{
+  const int r = V->n_rows();
+  const int n = V->n_cols();
+  const int k = H->n_rows();
+  if (H->n_cols() != n)
+    throw exc::engine_error(
+        "regularTriangulation: V and H should have the same number of columns");
+  std::vector<int64_t> Vvec = toInt64RowMajor(V, "regularTriangulation: V");
+  std::vector<int64_t> Hvec = toInt64RowMajor(H, "regularTriangulation: H");
+  return columnsToMatrix(r, regularTriangulation(r, n, Vvec, k, Hvec));
 }
 
 }  // namespace M2::polyhedra

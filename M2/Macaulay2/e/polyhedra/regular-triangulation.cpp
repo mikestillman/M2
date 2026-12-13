@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-namespace M2::cytools {
+namespace M2::polyhedra {
 
 namespace {
 
@@ -442,4 +442,4 @@ std::vector<std::vector<int>> regularTriangulation(
       .compute();
 }
 
-}  // namespace M2::cytools
+}  // namespace M2::polyhedra

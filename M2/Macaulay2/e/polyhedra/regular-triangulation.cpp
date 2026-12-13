@@ -12,6 +12,7 @@
 #include <vector>   // for std::vector
 
 #include "exceptions.hpp"                       // for exc::engine_error, exc::overflow_exception
+#include "interrupted.hpp"                      // for system_interrupted
 #include "matrices/matrix.hpp"                  // for Matrix (n_rows, n_cols)
 #include "polyhedra/zz-matrix-conversions.hpp"  // for toInt64RowMajor, columnsToMatrix
 
@@ -182,8 +183,12 @@ class RegularTriangulationComputation
     std::vector<int> S(mR);
     for (int i = 0; i < mR; i++) S[i] = i;
     std::vector<bool> inS(mN, false);
-    while (true)
+    for (unsigned long count = 0;; count++)
       {
+        // there may be very many subsets: allow interruption (the first
+        // subset is checked too, which the unit tests rely on)
+        if (count % 1024 == 0 and system_interrupted())
+          throw exc::engine_error("regularTriangulation: interrupted");
         for (int s : S) inS[s] = true;
         if (setSubset(S))
           {

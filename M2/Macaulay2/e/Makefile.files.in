@@ -194,6 +194,7 @@ COMMANDS = \
 	engine \
 	interface/aring \
 	interface/cone \
+	interface/polyhedra \
 	interface/cra \
 	interface/factory \
 	interface/flint \

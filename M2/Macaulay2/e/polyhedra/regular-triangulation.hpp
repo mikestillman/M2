@@ -1,12 +1,12 @@
 // Copyright 2026.  The Macaulay2 authors.
 
-#ifndef _cytools_regular_triangulation_hpp_
-#define _cytools_regular_triangulation_hpp_
+#ifndef _polyhedra_regular_triangulation_hpp_
+#define _polyhedra_regular_triangulation_hpp_
 
 #include <cstdint>
 #include <vector>
 
-namespace M2::cytools {
+namespace M2::polyhedra {
 
 // Regular triangulation of a point or vector configuration from heights,
 // exactly, with a symbolic tie-break.  The algorithm, notation and proofs
@@ -70,6 +70,6 @@ std::vector<std::vector<int>> regularTriangulation(
 // Whether __int128 is available in this build.
 bool regularTriangulationHasInt128();
 
-}  // namespace M2::cytools
+}  // namespace M2::polyhedra
 
 #endif

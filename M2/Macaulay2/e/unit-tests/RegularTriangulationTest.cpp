@@ -451,9 +451,11 @@ TEST(RegularTriangulation, LargeEntriesUseFmpz)
 
 namespace {
 
-// A matrix over ZZ (or over R), given by its rows; ncols is needed when
-// there are no rows.
-const Matrix* makeMatrix(const std::vector<std::vector<int64_t>>& rows,
+// A matrix over ZZ (or over R) with small entries, given by its rows; ncols is
+// needed when there are no rows.  (Entries are int, since from_long takes a
+// long, which may be 32 bits; large entries are made with mpz, as in
+// powerOfTwoMatrix.)
+const Matrix* makeMatrix(const std::vector<std::vector<int>>& rows,
                          int ncols,
                          const Ring* R = globalZZ)
 {
@@ -570,4 +572,27 @@ TEST(RegularTriangulationMatrix, ColumnsToMatrix)
   EXPECT_EQ(M->n_rows(), 3);
   EXPECT_EQ(M->n_cols(), 0);
   EXPECT_THROW(columnsToMatrix(2, {{0, 1, 2}}), exc::engine_error);
+}
+
+namespace M2::testing {
+extern bool interruptRequested;  // in M2-cpp-replacement.cpp
+}
+
+TEST(RegularTriangulation, Interrupted)
+{
+  // the interrupt flag is checked at the first subset, so a small input is
+  // enough; the flag is reset even if an expectation fails
+  struct ResetFlag
+  {
+    ~ResetFlag() { M2::testing::interruptRequested = false; }
+  } reset;
+  M2::testing::interruptRequested = true;
+  EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Automatic, square, {}),
+               exc::engine_error);
+  EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Fmpz, square, {}),
+               exc::engine_error);
+  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}}, 4);
+  EXPECT_THROW(regularTriangulation(V, makeMatrix({}, 4)), exc::engine_error);
+  M2::testing::interruptRequested = false;
+  EXPECT_EQ(regTri(square, {}), (Cells{{0, 1, 2}, {1, 2, 3}}));
 }

@@ -50,7 +50,8 @@ UNITTEST_CCFILES := \
     BRP-test \
     BasicPolyListParserTest \
     LatticePointsTest \
-    RegularTriangulationTest
+    RegularTriangulationTest \
+    ConeLPTest
 
 UNITTEST_TARGET := M2-unit-tests
 

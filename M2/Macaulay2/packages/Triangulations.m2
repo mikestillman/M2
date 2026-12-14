@@ -75,6 +75,9 @@ export {
     "randomStarFan",
     "starFanToTriangulation",
     "starTriangulationToFan",
+    "regularSimplicialFan",
+    "regularStarFan",
+    "regularStarTriangulation",
     "flipGraph",
     "secondaryFan",
     "makeFine",
@@ -897,6 +900,168 @@ delaunayWeights Matrix := (A) -> (
 
 delaunaySubdivision = method()
 delaunaySubdivision Matrix := A -> regularSubdivision(A, delaunayWeights A)
+
+------------------------------------------------------------------------
+-- Regular triangulations from heights, computed by the engine --------
+------------------------------------------------------------------------
+-- regularTriangulation (from the Polyhedra package; we add methods for
+-- (Matrix, List), (Matrix, Matrix), Matrix), regularSimplicialFan,
+-- regularStarFan, regularStarTriangulation.  The engine function
+-- rawRegularTriangulation (e/interface/polyhedra.h) computes the cells exactly;
+-- see its documentation, and regular-triangulation.tex, for the tie-break.
+
+-- rawRegularTriangulation is only in newer versions of Macaulay2; without it,
+-- these functions give an error (and their tests are skipped).
+rawRegularTriangulation := if Core#"private dictionary"#?"rawRegularTriangulation"
+    then value Core#"private dictionary"#"rawRegularTriangulation" else null
+
+-- heightLevels(h, n, fn): the heights h as a matrix with one row per height
+-- level: h is a list of n numbers (one level), or a matrix with n columns
+-- (one level per row, compared in order).
+heightLevels = method()
+heightLevels(List, ZZ, String) := Matrix => (h, n, fn) -> (
+    if #h != n then error(fn | ": expected ", n, " heights, one for each column");
+    if not all(h, x -> instance(x, ZZ) or instance(x, QQ)) then
+        error(fn | ": expected the heights to be integers or rational numbers");
+    matrix {h})
+heightLevels(Matrix, ZZ, String) := Matrix => (H, n, fn) -> (
+    if numColumns H != n then
+        error(fn | ": expected a matrix of heights with ", n, " columns, one for each column");
+    if ring H =!= ZZ and ring H =!= QQ then
+        error(fn | ": expected the heights over ZZ or QQ");
+    H)
+
+-- integralConfiguration(M, H): (M', H') over ZZ with the same regular
+-- triangulation as the vector configuration M (columns) with height levels H
+-- (rows): column j of M and of H is multiplied by the positive integer that
+-- clears the denominators of column j of M, then each row of H by the positive
+-- integer that clears its denominators.  (Multiplying a vector and its
+-- heights, or a height level, by a positive number does not change the
+-- triangulation.)
+integralConfiguration = method()
+integralConfiguration(Matrix, Matrix) := Sequence => (M, H) -> (
+    if ring M === QQ then (
+        d := apply(entries transpose M, c -> lcm apply(c, denominator));
+        D := diagonalMatrix(QQ, d);
+        M = lift(M * D, ZZ);
+        H = (promote(H, QQ)) * D);
+    if ring H === QQ then
+        H = matrix apply(entries H, row -> (
+                e := lcm apply(row, denominator);
+                apply(row, x -> lift(e * x, ZZ))));
+    (M, H))
+
+-- regularCells(M, H, strategy): the maximal cells (sorted lists of column
+-- indices, in sorted order) of the regular triangulation of the vector
+-- configuration M (columns, over ZZ or QQ) given by the height levels H (rows,
+-- over ZZ or QQ, compared in order; remaining ties: a smaller column index is
+-- lifted higher).  strategy: 0 for the incremental algorithm, 1 for the subset
+-- algorithm (slow; used in tests).  Returns null if the columns do not span,
+-- or the heights are not valid (possible only if pos M contains a line).
+-- Errors from the engine (e.g. two equal columns) are passed on.
+regularCells = method()
+regularCells(Matrix, Matrix, ZZ) := List => (M, H, strategy) -> (
+    if rawRegularTriangulation === null then
+        error "this version of Macaulay2 does not have rawRegularTriangulation, needed for regular triangulations from heights";
+    if rank M < numRows M then return null;
+    (M1, H1) := integralConfiguration(M, H);
+    cells := entries transpose map(ZZ, rawRegularTriangulation(raw M1, raw H1, strategy));
+    if #cells == 0 then null else cells)
+
+-- configurationRing(A, fn): checks that A is over ZZ or QQ.
+configurationRing = method()
+configurationRing(Matrix, String) := Ring => (A, fn) -> (
+    if ring A =!= ZZ and ring A =!= QQ then error(fn | ": expected a matrix over ZZ or QQ");
+    ring A)
+
+-- regularTriangulation(A, h): the regular triangulation of the point set A
+-- (columns) given by the heights h; null if the points do not affinely span.
+regularTriangulation(Matrix, Matrix) := Triangulation => (A, H) -> (
+    fn := "regularTriangulation";
+    configurationRing(A, fn);
+    M := augment A;
+    cells := regularCells(M, heightLevels(H, numColumns A, fn), 0);
+    if cells === null then null else newTriangulationSorted(M, transpose entries M, cells))
+regularTriangulation(Matrix, List) := Triangulation => (A, h) ->
+    regularTriangulation(A, heightLevels(h, numColumns A, "regularTriangulation"))
+regularTriangulation Matrix := Triangulation => A ->
+    regularTriangulation(A, map(ZZ^0, ZZ^(numColumns A), 0))
+
+-- regularSimplicialFan(A, h): the regular triangulation of the vector
+-- configuration A given by the heights h; null if the columns do not span, or
+-- the heights are not valid.
+regularSimplicialFan = method()
+regularSimplicialFan(Matrix, Matrix) := Triangulation => (A, H) -> (
+    fn := "regularSimplicialFan";
+    configurationRing(A, fn);
+    cells := regularCells(A, heightLevels(H, numColumns A, fn), 0);
+    if cells === null then null else newTriangulationSorted(A, transpose entries A, cells))
+regularSimplicialFan(Matrix, List) := Triangulation => (A, h) ->
+    regularSimplicialFan(A, heightLevels(h, numColumns A, "regularSimplicialFan"))
+regularSimplicialFan Matrix := Triangulation => A ->
+    regularSimplicialFan(A, map(ZZ^0, ZZ^(numColumns A), 0))
+
+-- isCompleteFan cells: every face (a cell minus one index) is in exactly two
+-- of the cells (lists of column indices).  For a regular fan, whose support is
+-- a convex cone, this means the fan covers the whole space.
+isCompleteFan = method()
+isCompleteFan List := Boolean => cells -> (
+    counts := new MutableHashTable;
+    for c in cells do for i from 0 to #c - 1 do (
+        f := drop(c, {i, i});
+        counts#f = if counts#?f then counts#f + 1 else 1);
+    all(values counts, k -> k == 2))
+
+-- regularStarFan(A, h): the fan of the regular star triangulation of the
+-- point set A + origin given by the heights h on A (the origin lifted far
+-- below).  Computed as the regular fan of the vectors A with the height levels
+-- (1, ..., 1) and then h: the first level gives the face fan of the convex hull
+-- of A (the cones over its facets; columns inside the convex hull are lifted
+-- above it, and are in no cell), and h refines it.  The origin must be in the
+-- interior of the convex hull: checked by the fan being complete (cheaper than
+-- computing the facets).
+regularStarFan = method()
+regularStarFan(Matrix, Matrix) := Triangulation => (A, H) -> (
+    fn := "regularStarFan";
+    configurationRing(A, fn);
+    if any(entries transpose A, c -> all(c, x -> x == 0)) then
+        error(fn | ": expected the columns to be nonzero (the origin is added)");
+    n := numColumns A;
+    Hl := heightLevels(H, n, fn);
+    levels := matrix(ring Hl, {toList(n : 1)}) || Hl;
+    cells := regularCells(A, levels, 0);
+    if cells === null or not isCompleteFan cells then
+        error(fn | ": expected the origin in the interior of the convex hull of the columns");
+    newTriangulationSorted(A, transpose entries A, cells))
+regularStarFan(Matrix, List) := Triangulation => (A, h) ->
+    regularStarFan(A, heightLevels(h, numColumns A, "regularStarFan"))
+regularStarFan Matrix := Triangulation => A ->
+    regularStarFan(A, map(ZZ^0, ZZ^(numColumns A), 0))
+
+-- regularStarTriangulation(A, h): the regular star triangulation of the point
+-- set A + origin (the origin is the last column) given by the heights h on A,
+-- i.e. starFanToTriangulation regularStarFan(A, h) (without its checks, which
+-- regularStarFan has done).
+regularStarTriangulation = method()
+regularStarTriangulation(Matrix, Matrix) := Triangulation => (A, H) ->
+    starFanToTriangulationUnchecked regularStarFan(A, H)
+regularStarTriangulation(Matrix, List) := Triangulation => (A, h) ->
+    starFanToTriangulationUnchecked regularStarFan(A, h)
+regularStarTriangulation Matrix := Triangulation => A ->
+    starFanToTriangulationUnchecked regularStarFan A
+
+-- starFanToTriangulationUnchecked F: starFanToTriangulation F, for a star fan
+-- F on A (not checked): the simplices are the cones of F with the origin
+-- (column n of augment(A | 0)) appended.
+starFanToTriangulationUnchecked = method()
+starFanToTriangulationUnchecked Triangulation := Triangulation => F -> F.cache#"starTriangulation" ??= (
+    A := matrix F;
+    (M0, vecs0) := starPointMatrix(A, vectors F);
+    n := numColumns A;
+    T := newTriangulationSorted(M0, vecs0, apply(max F, c -> append(c, n)));
+    T.cache#"starFan" = F;
+    T
+    )
 
 --------------------------------------
 -- Flips and triangulations ----------
@@ -1891,6 +2056,17 @@ doc ///
       @UL {
           TO (starFanToTriangulation, Triangulation),
           TO (makeFine, Triangulation)
+          }@
+    Text
+      @DIV{HR{}}@
+    Text
+      The regular triangulation, simplicial fan, or star fan given by
+      heights on the columns (fast, but not fine unless the heights make it so):
+    Text
+      @UL {
+          TO "Triangulations :: regularTriangulation(Matrix,List)",
+          TO (regularSimplicialFan, Matrix, List),
+          TO (regularStarFan, Matrix, List)
           }@
     Text
       @SUBSECTION "Properties of triangulations"@
@@ -2899,6 +3075,204 @@ doc ///
     starFanToTriangulation
     oneSimplicialFan
     oneTriangulation
+///
+
+doc ///
+  Key
+    (regularTriangulation, Matrix, List)
+    (regularTriangulation, Matrix, Matrix)
+    (regularTriangulation, Matrix)
+  Headline
+    the regular triangulation of a point set given by heights
+  Usage
+    regularTriangulation(A, h)
+    regularTriangulation A
+  Inputs
+    A:Matrix
+      over $\ZZ$ or $\QQ$, whose columns are distinct points
+    h:List
+      of numbers (integers or rational numbers), one height for each
+      column; or a @TO Matrix@ with one column for each column of $A$,
+      whose rows are height levels
+  Outputs
+    :Triangulation
+      the regular triangulation of the points $A$ given by the heights,
+      or @TO null@ if the points lie on a hyperplane
+  Description
+    Text
+      Lift each point (column) of $A$ to its height, and project the lower
+      faces of the convex hull of the lifted points back down.  If the
+      heights are generic, these faces are simplices, and form the
+      regular triangulation given by the heights.  Ties are broken by a
+      small perturbation, so that the answer is always a triangulation:
+      if $h$ is a matrix, its first row is the height, the second row
+      breaks ties of the first, and so on; remaining ties are broken by
+      the column index, a column with a smaller index being lifted
+      slightly higher.  {\tt regularTriangulation A} uses only the
+      column index.
+    Example
+      A = transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,1}}
+      max regularTriangulation A
+    Text
+      Lifting the center up, it is in no simplex, and the tie between the
+      two diagonals is broken by the column index.  A second height level
+      lifting the point $(2,0)$ chooses the other diagonal.
+    Example
+      max regularTriangulation(A, {0,0,0,0,1})
+      max regularTriangulation(A, matrix {{0,0,0,0,1},{0,1,0,0,0}})
+    Text
+      So the triangulation need not be fine.  Heights $|p|^2$ (see
+      @TO delaunayWeights@) lift every point onto a paraboloid, so then
+      every point is used.
+    Example
+      isFine regularTriangulation(A, {0,0,0,0,1})
+      isFine regularTriangulation(A, delaunayWeights A)
+    Text
+      Every regular triangulation arises this way: its heights are given by
+      @TO regularTriangulationWeights@.
+    Example
+      T = oneTriangulation A
+      regularTriangulation(A, regularTriangulationWeights T) == T
+    Text
+      The computation is done in the engine, with exact integer
+      arithmetic, by an incremental algorithm: the points are inserted one at
+      a time.  It is fast even for several hundred points.
+    Text
+      The function @TO regularTriangulation@ is from the package
+      @TO Polyhedra@; this package adds these methods.
+  Caveat
+    This needs a version of Macaulay2 whose engine has the function
+    {\tt rawRegularTriangulation}.
+  SeeAlso
+    regularSimplicialFan
+    regularStarFan
+    regularTriangulationWeights
+    delaunayWeights
+    oneTriangulation
+///
+
+doc ///
+  Key
+    regularSimplicialFan
+    (regularSimplicialFan, Matrix, List)
+    (regularSimplicialFan, Matrix, Matrix)
+    (regularSimplicialFan, Matrix)
+  Headline
+    the regular simplicial fan of a vector configuration given by heights
+  Usage
+    regularSimplicialFan(A, h)
+    regularSimplicialFan A
+  Inputs
+    A:Matrix
+      over $\ZZ$ or $\QQ$, whose columns are distinct vectors
+    h:List
+      of numbers, one height for each column; or a @TO Matrix@ with one
+      column for each column of $A$, whose rows are height levels
+  Outputs
+    :Triangulation
+      the regular triangulation of the vector configuration $A$ given by the
+      heights, or @TO null@ if the columns do not span, or if the heights
+      are not valid
+  Description
+    Text
+      This is the version of @TO "Triangulations :: regularTriangulation(Matrix,List)"@ for
+      vectors: lift each vector to its height, and take the cones over the
+      lower faces of the cone generated by the lifted vectors and the
+      upward direction.  Ties are broken as for
+      @TO "Triangulations :: regularTriangulation(Matrix,List)"@.
+      The result is a simplicial fan whose support is the cone generated by
+      the columns.
+    Example
+      W = transpose matrix {{1,0},{1,1},{0,1},{-1,-1}}
+      max regularSimplicialFan(W, {1,1,1,1})
+      max regularSimplicialFan(W, {1,3,1,1})
+    Text
+      If the cone generated by the columns contains a line, not all heights
+      are valid: the lower faces must not include the line.  Then the answer
+      is @TO null@.  Here the heights must satisfy
+      $h_0 + h_2 + h_3 > 0$ (since $v_0 + v_2 + v_3 = 0$).
+    Example
+      regularSimplicialFan(W, {-1,-1,-1,-1}) === null
+  Caveat
+    This needs a version of Macaulay2 whose engine has the function
+    {\tt rawRegularTriangulation}.
+  SeeAlso
+    "Triangulations :: regularTriangulation(Matrix,List)"
+    regularStarFan
+    oneSimplicialFan
+    regularTriangulationWeights
+///
+
+doc ///
+  Key
+    regularStarFan
+    (regularStarFan, Matrix, List)
+    (regularStarFan, Matrix, Matrix)
+    (regularStarFan, Matrix)
+    regularStarTriangulation
+    (regularStarTriangulation, Matrix, List)
+    (regularStarTriangulation, Matrix, Matrix)
+    (regularStarTriangulation, Matrix)
+  Headline
+    the regular star fan, and star triangulation, given by heights
+  Usage
+    regularStarFan(A, h)
+    regularStarTriangulation(A, h)
+  Inputs
+    A:Matrix
+      over $\ZZ$ or $\QQ$, whose columns are distinct nonzero points, with
+      the origin in the interior of their convex hull
+    h:List
+      of numbers, one height for each column; or a @TO Matrix@ with one
+      column for each column of $A$, whose rows are height levels
+  Outputs
+    :Triangulation
+      {\tt regularStarFan}: the regular star fan on $A$ given by the
+      heights, a triangulation of the vector configuration $A$;
+      {\tt regularStarTriangulation}: the corresponding star triangulation
+      of the points $A$ and the origin (the origin is the last column), as
+      given by @TO starFanToTriangulation@
+  Description
+    Text
+      See @TO starFans@ for what a star fan is.  The star fan given by the
+      heights $h$ consists of, for each facet of the convex hull of $A$,
+      the cones over the regular triangulation of the columns in that facet
+      given by $h$.  Equivalently, it is the fan of the regular triangulation
+      of the points $A$ and the origin, in which the origin is lifted far
+      below the other points.  A column in the interior of the convex hull
+      is in no cone.  Ties are broken as for
+      @TO "Triangulations :: regularTriangulation(Matrix,List)"@.
+    Example
+      C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}}
+      F = regularStarFan(C, {0,0,0,0,0,0,0,0,1})
+      refinesFaceFan F and isRegularTriangulation F
+      isFine F
+      F = regularStarFan(C, delaunayWeights C)
+      isFine F
+      T = regularStarTriangulation(C, delaunayWeights C)
+      isStar T
+      starTriangulationToFan T === F
+    Text
+      Each regular star fan arises this way, for its heights
+      @TO regularTriangulationWeights@.
+    Example
+      F = oneStarFan C
+      regularStarFan(C, regularTriangulationWeights F) == F
+    Text
+      The computation is one call to the engine: the regular simplicial fan
+      of the vectors $A$ with two height levels, first $1$ for every column
+      (this gives the cones over the facets of the convex hull), and then
+      $h$.
+  Caveat
+    It is an error if the origin is not in the interior of the convex hull
+    of the columns, or if a column is zero.  This needs a version of
+    Macaulay2 whose engine has the function {\tt rawRegularTriangulation}.
+  SeeAlso
+    starFans
+    oneStarFan
+    starFanToTriangulation
+    regularSimplicialFan
+    "Triangulations :: regularTriangulation(Matrix,List)"
 ///
 
 doc ///
@@ -6465,6 +6839,73 @@ TEST ///
   topcomRegularTriangulation
 *-  
 ///
+TEST /// -- regularTriangulation, regularSimplicialFan, regularStarFan (from heights, by the engine)
+-- skipped if the engine does not have rawRegularTriangulation
+if Core#"private dictionary"#?"rawRegularTriangulation" then (
+    -- the square: the index tie-break, heights, two levels, rational heights
+    A := transpose matrix {{0,0},{1,0},{0,1},{1,1}};
+    assert(max regularTriangulation A == {{0,1,2},{1,2,3}});
+    assert(max regularTriangulation(A, {0,1,0,0}) == {{0,1,3},{0,2,3}});
+    assert(max regularTriangulation(A, matrix {{0,0,0,0},{0,1,0,0}}) == {{0,1,3},{0,2,3}});
+    assert(max regularTriangulation(A, {0,1/2,0,0}) == {{0,1,3},{0,2,3}});
+    assert(max regularTriangulation(A, {0,0,0,0}) == max regularTriangulation A);
+    -- rational points: the same as the integer points scaled
+    assert(max regularTriangulation((1/3) * (A ** QQ), {0,1,0,0}) == {{0,1,3},{0,2,3}});
+    -- not fine: the center of the doubled square lifted up
+    A2 := transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,1}};
+    assert(max regularTriangulation(A2, {0,0,0,0,5}) == {{0,1,2},{1,2,3}});
+    assert(isFine regularTriangulation(A2, delaunayWeights A2));
+    -- points on a line: no triangulation
+    assert(regularTriangulation transpose matrix {{0,0},{1,1},{2,2}} === null);
+    -- a complete fan, and invalid heights
+    W := transpose matrix {{1,0},{1,1},{0,1},{-1,-1}};
+    assert(max regularSimplicialFan(W, {1,1,1,1}) == {{0,1},{0,3},{1,2},{2,3}});
+    assert(regularSimplicialFan(W, {-1,-1,-1,-1}) === null);
+    -- star fans and star triangulations
+    F := regularStarFan W;
+    assert(max F == {{0,1},{0,3},{1,2},{2,3}});
+    T := regularStarTriangulation W;
+    assert(max T == {{0,1,4},{0,3,4},{1,2,4},{2,3,4}});
+    assert(isStar T and starTriangulationToFan T === F and starFanToTriangulation F === T);
+    -- errors
+    assert(try (regularTriangulation(A, {0,1,0}); false) else true);
+    assert(try (regularTriangulation(A, {0,1,0,"a"}); false) else true);
+    assert(try (regularStarFan transpose matrix {{1,0},{0,1},{1,1}}; false) else true);  -- origin outside
+    assert(try (regularStarFan transpose matrix {{1,0},{0,1},{-1,-1},{0,0}}; false) else true);  -- a zero column
+    )
+///
+
+TEST /// -- regular triangulations from heights: each regular triangulation, fan, star fan comes from its heights
+if Core#"private dictionary"#?"rawRegularTriangulation" then (
+    -- point sets: all fine regular triangulations (topcom)
+    A := transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}};
+    for T in triangulations A do
+        assert(regularTriangulation(A, regularTriangulationWeights T) == T);
+    -- vector configurations: all fine regular simplicial fans
+    W := transpose matrix {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1}};
+    for F in simplicialFans W do
+        assert(regularSimplicialFan(W, regularTriangulationWeights F) == F);
+    -- star fans of the cube with the center of a face
+    C := transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}};
+    for F in starFans C do
+        assert(regularStarFan(C, regularTriangulationWeights F) == F);
+    )
+///
+
+TEST /// -- regular triangulations from heights: the incremental and subset algorithms agree
+debug Triangulations  -- for regularCells, augment
+if Core#"private dictionary"#?"rawRegularTriangulation" then (
+    setRandomSeed 7;
+    for trial from 1 to 40 do (
+        d := 2 + trial % 2;
+        A := random(ZZ^d, ZZ^8, Height => 3);
+        if # unique entries transpose A < 8 then continue;
+        h := random(ZZ^1, ZZ^8, Height => 3);
+        for M in {augment A, A} do
+            assert(regularCells(M, h, 0) === regularCells(M, h, 1)));
+    )
+///
+
 TEST /// -- legacy functions (kept for existing code): they still work and agree with the new ones.
   -- flips (topcom) gives exactly the flippable circuits.
   A = transpose matrix {{-1,-1},{-1,1},{1,-1},{1,1},{0,0}}

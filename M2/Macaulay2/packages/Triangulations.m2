@@ -25,7 +25,7 @@ newPackage(
         PackageImports => {"FourierMotzkin"},
         PackageExports => {
             "Topcom", 
-            "Polyhedra" -- really only needed for `regularSubdivision`, `isPointed`?
+            "Polyhedra" -- for regularTriangulation (we add methods), and in examples and tests
             },
         AuxiliaryFiles => true, -- Triangulations/: notes, e.g. proofs of algorithms
         DebuggingMode => false
@@ -882,15 +882,16 @@ boundaryFan = (A, tri, facets) -> (
         if #b == numRows A then b else continue)
     )
 
--- oneStarFan A: one regular star fan on A (fine by default): the cones over
--- the boundary simplices of a regular (fine) triangulation of the points A.
+-- oneStarFan A: one regular star fan on A (fine by default): the star fan
+-- given by the heights |v|^2 (delaunayWeights), see regularStarFan.  On each
+-- facet of the convex hull these heights are a strictly convex function, so
+-- every column on the boundary of the convex hull is used.  A column inside
+-- the convex hull is in no star fan: then, with Fine => true, the answer is
+-- null.
 oneStarFan = method(Options => {Fine => true})
 oneStarFan Matrix := Triangulation => opts -> A -> (
-    facets := starSetup(A, "oneStarFan");
-    if opts.Fine and #unique flatten facets < numColumns A then return null;  -- an interior column
-    polyT := oneTriangulation(A, Fine => true) ?? oneTriangulation(A, Fine => false);
-    T := triangulation(A, boundaryFan(A, max polyT, facets), Homogenize => false);
-    if opts.Fine and not isFine T then null else T
+    F := starFanFromHeights(A, delaunayWeights A, "oneStarFan");
+    if opts.Fine and not isFine F then null else F
     )
 
 delaunayWeights = method()
@@ -898,8 +899,29 @@ delaunayWeights Matrix := (A) -> (
     matrix{for i from 0 to numcols A - 1 list ((transpose A_{i}) * A_{i})_(0,0)}
     )
 
+-- delaunaySubdivision A: the Delaunay subdivision of the points A: the regular
+-- subdivision given by the heights |v|^2 (see regularSubdivisionCells).
 delaunaySubdivision = method()
-delaunaySubdivision Matrix := A -> regularSubdivision(A, delaunayWeights A)
+delaunaySubdivision Matrix := List => A ->
+    regularSubdivisionCells(augment A, delaunayWeights A)
+
+-- regularSubdivisionCells(M, w): the maximal cells (sorted lists of column
+-- indices, in sorted order) of the regular subdivision of the vector
+-- configuration M (columns) given by the heights w (a 1 x n matrix); null if
+-- the columns do not span, or the heights are not valid.  A cell is the set
+-- of all columns j whose lifted vector (M_j, w_j) lies on a lower face (not
+-- only its vertices).  Computed from the regular triangulation for w, which
+-- refines the subdivision: the cell containing the simplex S is the set of j
+-- with w_j = c M_j, where c is the linear function with c M_S = w_S.
+regularSubdivisionCells = method()
+regularSubdivisionCells(Matrix, Matrix) := List => (M, w) -> (
+    simplices := regularCells(M, w, 0);
+    if simplices === null then return null;
+    MQ := promote(M, QQ);
+    wQ := promote(w, QQ);
+    sort unique for S in simplices list (
+        c := wQ_S * inverse MQ_S;
+        positions(flatten entries(wQ - c * MQ), x -> x == 0)))
 
 ------------------------------------------------------------------------
 -- Regular triangulations from heights, computed by the engine --------
@@ -1021,8 +1043,17 @@ isCompleteFan List := Boolean => cells -> (
 -- interior of the convex hull: checked by the fan being complete (cheaper than
 -- computing the facets).
 regularStarFan = method()
-regularStarFan(Matrix, Matrix) := Triangulation => (A, H) -> (
-    fn := "regularStarFan";
+regularStarFan(Matrix, Matrix) := Triangulation => (A, H) ->
+    starFanFromHeights(A, H, "regularStarFan")
+regularStarFan(Matrix, List) := Triangulation => (A, h) ->
+    regularStarFan(A, heightLevels(h, numColumns A, "regularStarFan"))
+regularStarFan Matrix := Triangulation => A ->
+    regularStarFan(A, map(ZZ^0, ZZ^(numColumns A), 0))
+
+-- starFanFromHeights(A, H, fn): regularStarFan(A, H), with fn (the name of the
+-- calling function) in the error messages.
+starFanFromHeights = method()
+starFanFromHeights(Matrix, Matrix, String) := Triangulation => (A, H, fn) -> (
     configurationRing(A, fn);
     if any(entries transpose A, c -> all(c, x -> x == 0)) then
         error(fn | ": expected the columns to be nonzero (the origin is added)");
@@ -1033,10 +1064,6 @@ regularStarFan(Matrix, Matrix) := Triangulation => (A, H) -> (
     if cells === null or not isCompleteFan cells then
         error(fn | ": expected the origin in the interior of the convex hull of the columns");
     newTriangulationSorted(A, transpose entries A, cells))
-regularStarFan(Matrix, List) := Triangulation => (A, h) ->
-    regularStarFan(A, heightLevels(h, numColumns A, "regularStarFan"))
-regularStarFan Matrix := Triangulation => A ->
-    regularStarFan(A, map(ZZ^0, ZZ^(numColumns A), 0))
 
 -- regularStarTriangulation(A, h): the regular star triangulation of the point
 -- set A + origin (the origin is the last column) given by the heights h on A,
@@ -3057,11 +3084,14 @@ doc ///
       $A$, or @TO null@ if there is none
   Description
     Text
-      See @TO starFans@ for what a star fan is.  {\tt oneStarFan A} takes
-      the cones over the boundary simplices of a regular fine triangulation
-      of the points $A$ (@TO oneTriangulation@); this fan is regular.
-      With {\tt Fine => true}, the answer is @TO null@ if a column is in the
-      interior of the convex hull, since such a column is in no star fan.
+      See @TO starFans@ for what a star fan is.  {\tt oneStarFan A} is
+      the regular star fan given by the heights $|v|^2$, that is,
+      {\tt regularStarFan(A, delaunayWeights A)} (see @TO regularStarFan@
+      and @TO delaunayWeights@).  On each facet of the convex hull these
+      heights are a strictly convex function, so every column on the
+      boundary of the convex hull is used.  A column in the interior of the
+      convex hull is in no star fan: with {\tt Fine => true}, the answer is
+      then @TO null@.
     Example
       C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1}}
       T = oneStarFan C
@@ -3073,6 +3103,7 @@ doc ///
     starFans
     randomStarFan
     starFanToTriangulation
+    regularStarFan
     oneSimplicialFan
     oneTriangulation
 ///
@@ -4248,9 +4279,12 @@ doc ///
       Euclidean norm of the $i$-th column of $A$.  Lifting each point
       $v_i$ to $(v_i, \|v_i\|^2) \in \mathbb{R}^{d+1}$ and projecting
       the lower faces of the resulting convex hull back to
-      $\mathbb{R}^d$ yields the Delaunay subdivision; passing these
-      weights to @TO "Polyhedra::regularSubdivision"@ is the standard
-      way to realise that construction.
+      $\mathbb{R}^d$ yields the Delaunay subdivision
+      (@TO delaunaySubdivision@).  Since every lifted point is a vertex of
+      the lower hull, the regular triangulation given by these heights is
+      fine: {\tt regularTriangulation(A, delaunayWeights A)} (see
+      @TO "Triangulations :: regularTriangulation(Matrix,List)"@) is a fast
+      way to get a fine regular triangulation.
     Example
       A = transpose matrix {{0,0},{1,0},{2,0},{0,1},{1,1},{2,1}}
       delaunayWeights A
@@ -4260,7 +4294,8 @@ doc ///
     for vector configurations.  No input-shape check is performed.
   SeeAlso
     delaunaySubdivision
-    "Polyhedra::regularSubdivision"
+    "Triangulations :: regularTriangulation(Matrix,List)"
+    regularStarFan
 ///
 
 doc ///
@@ -4294,18 +4329,21 @@ doc ///
       of $P$ and is widely used in computational geometry, mesh
       generation, and interpolation.
     Text
-      This function realises the lifted-paraboloid construction by
-      calling @TO "Polyhedra::regularSubdivision"@ with the squared
-      norms produced by @TO delaunayWeights@: lifting heights to
-      $\|v_i\|^2$, taking the lower envelope, and projecting back.
+      The cells are computed from the regular triangulation given by the
+      heights @TO delaunayWeights@, which refines the Delaunay subdivision
+      (see @TO "Triangulations :: regularTriangulation(Matrix,List)"@): the
+      cell containing a simplex consists of the points whose lifts lie on
+      the hyperplane through the lifts of its vertices.
     Example
       A = transpose matrix {{0,0},{1,0},{0,1},{1,1}}
       delaunaySubdivision A
   Caveat
     Like @TO delaunayWeights@, this function is meaningful only for
-    point configurations, not vector configurations.
+    point configurations, not vector configurations.  It returns
+    @TO null@ if the points lie on a hyperplane.
   SeeAlso
     delaunayWeights
+    "Triangulations :: regularTriangulation(Matrix,List)"
     "Polyhedra::regularSubdivision"
 ///
 
@@ -6889,6 +6927,23 @@ if Core#"private dictionary"#?"rawRegularTriangulation" then (
     C := transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}};
     for F in starFans C do
         assert(regularStarFan(C, regularTriangulationWeights F) == F);
+    )
+///
+
+TEST /// -- delaunaySubdivision: the same cells as Polyhedra's regularSubdivision
+debug Triangulations  -- for regularSubdivisionCells, augment
+if Core#"private dictionary"#?"rawRegularTriangulation" then (
+    sq := transpose matrix flatten for i to 4 list for j to 4 list {i,j};
+    cube := transpose matrix flatten flatten for i to 2 list for j to 2 list for k to 2 list {i,j,k};
+    for A in {sq, cube} do
+        assert(delaunaySubdivision A == sort(regularSubdivision(A, delaunayWeights A) / sort));
+    B := transpose matrix {{0,0},{2,0},{1,0},{0,1},{2,1}};
+    assert(delaunaySubdivision B == sort(regularSubdivision(B, delaunayWeights B) / sort));
+    -- for other heights, a cell also contains the points on it that are not
+    -- vertices (Polyhedra's regularSubdivision gives only the vertices):
+    -- the point 2 is in the middle of an edge
+    assert(regularSubdivisionCells(augment B, matrix {{0,0,0,0,0}}) == {{0,1,2,3,4}});
+    assert(delaunaySubdivision transpose matrix {{0,0},{1,1},{2,2}} === null);
     )
 ///
 

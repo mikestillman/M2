@@ -4708,6 +4708,105 @@ export rawRegularTriangulation(e:Expr):Expr := (
   );
 setupfun("rawRegularTriangulation",rawRegularTriangulation);
 
+-- Live cone LPs (see e/interface/polyhedra.h): is the open cone
+-- {x : z_i . x > 0 for all rows z_i} nonempty?  A cone LP is a
+-- RawComputation; rawStartComputation solves it (warm started).
+--   rawConeLP n                     -> a RawComputation with n variables, no rows
+--   rawConeLPAddRows(C, Z)          -> list of the new row ids (Z: raw matrix over ZZ, k x n)
+--   rawConeLPDeleteRows(C, ids)     -> null
+--   rawConeLPIsInterior(C, w)       -> is z_i . w > 0 for all rows? (w: raw 1 x n matrix over ZZ)
+--   rawConeLPRowIds C               -> list of the row ids, by position
+--   rawConeLPRows C                 -> the rows, a raw m x n matrix over ZZ
+--   rawConeLPStats C                -> {solves, coldRestarts, failures}
+--   rawConeLPResult C               -> (status, t, w, x, y), see below
+--   rawConeLatticeInteriorPoint Z   -> (status, t, w, x, y), for the rows of Z, solved once
+-- (status, t, w, x, y): status 0 (Interior: w is a list of integers with
+-- z_i . w > 0 for all rows), 1 (Empty: y is a list of reals, y >= 0, y != 0,
+-- sum y_i z_i ~ 0, by row position), 2 (Unknown); t the LP's optimum, x the
+-- LP's x (a list of reals).  See LiveConeLP::Result in e/polyhedra/cone-lp.hpp.
+coneLPResult(C:RawComputation):Expr := (
+  st := Ccode(int, "rawConeLPResultStatus(", C, ")");
+  if st == -1 then engineErrorMessage() else (
+    nw := Ccode(int, "rawConeLPResultLength(", C, ",0)");
+    nx := Ccode(int, "rawConeLPResultLength(", C, ",1)");
+    ny := Ccode(int, "rawConeLPResultLength(", C, ",2)");
+    Expr(Sequence(
+      toExpr(st),
+      toExpr(Ccode(double, "rawConeLPResultT(", C, ")")),
+      Expr(list(new Sequence len nw do for i from 0 to nw-1 do
+        provide toExpr(Ccode(int64_t, "rawConeLPResultW(", C, ",", i, ")")))),
+      Expr(list(new Sequence len nx do for i from 0 to nx-1 do
+        provide toExpr(Ccode(double, "rawConeLPResultX(", C, ",", i, ")")))),
+      Expr(list(new Sequence len ny do for i from 0 to ny-1 do
+        provide toExpr(Ccode(double, "rawConeLPResultY(", C, ",", i, ")"))))))));
+
+export rawConeLP(e:Expr):Expr := (
+  if !isSmallInt(e) then WrongArgSmallInteger() else
+  toExpr(Ccode(RawComputationOrNull, "rawConeLP(", getSmallInt(e), ")")));
+setupfun("rawConeLP",rawConeLP);
+
+export rawConeLPAddRows(e:Expr):Expr := (
+  when e is s:Sequence do if length(s) != 2 then WrongNumArgs(2) else
+  when s.0 is C:RawComputationCell do
+  when s.1 is Z:RawMatrixCell do
+    toExpr(Ccode(RawArrayIntOrNull, "rawConeLPAddRows(", C.p, ",", Z.p, ")"))
+  else WrongArg(2, "a raw matrix")
+  else WrongArg(1, "a raw computation")
+  else WrongNumArgs(2));
+setupfun("rawConeLPAddRows",rawConeLPAddRows);
+
+export rawConeLPDeleteRows(e:Expr):Expr := (
+  when e is s:Sequence do if length(s) != 2 then WrongNumArgs(2) else
+  when s.0 is C:RawComputationCell do
+  if !isSequenceOfSmallIntegers(s.1) then WrongArg(2, "a list of small integers") else
+  if Ccode(bool, "rawConeLPDeleteRows(", C.p, ",", getSequenceOfSmallIntegers(s.1), ")")
+  then nullE else engineErrorMessage()
+  else WrongArg(1, "a raw computation")
+  else WrongNumArgs(2));
+setupfun("rawConeLPDeleteRows",rawConeLPDeleteRows);
+
+export rawConeLPIsInterior(e:Expr):Expr := (
+  when e is s:Sequence do if length(s) != 2 then WrongNumArgs(2) else
+  when s.0 is C:RawComputationCell do
+  when s.1 is w:RawMatrixCell do (
+    r := Ccode(int, "rawConeLPIsInterior(", C.p, ",", w.p, ")");
+    if r == 1 then True else if r == 0 then False else engineErrorMessage())
+  else WrongArg(2, "a raw matrix")
+  else WrongArg(1, "a raw computation")
+  else WrongNumArgs(2));
+setupfun("rawConeLPIsInterior",rawConeLPIsInterior);
+
+export rawConeLPRowIds(e:Expr):Expr := (
+  when e is C:RawComputationCell do
+    toExpr(Ccode(RawArrayIntOrNull, "rawConeLPRowIds(", C.p, ")"))
+  else WrongArg("a raw computation"));
+setupfun("rawConeLPRowIds",rawConeLPRowIds);
+
+export rawConeLPRows(e:Expr):Expr := (
+  when e is C:RawComputationCell do
+    toExpr(Ccode(RawMatrixOrNull, "rawConeLPRows(", C.p, ")"))
+  else WrongArg("a raw computation"));
+setupfun("rawConeLPRows",rawConeLPRows);
+
+export rawConeLPStats(e:Expr):Expr := (
+  when e is C:RawComputationCell do
+    toExpr(Ccode(RawArrayIntOrNull, "rawConeLPStats(", C.p, ")"))
+  else WrongArg("a raw computation"));
+setupfun("rawConeLPStats",rawConeLPStats);
+
+export rawConeLPResult(e:Expr):Expr := (
+  when e is C:RawComputationCell do coneLPResult(C.p)
+  else WrongArg("a raw computation"));
+setupfun("rawConeLPResult",rawConeLPResult);
+
+export rawConeLatticeInteriorPoint(e:Expr):Expr := (
+  when e is Z:RawMatrixCell do (
+    when Ccode(RawComputationOrNull, "rawConeLatticeInteriorPoint(", Z.p, ")")
+    is C:RawComputation do coneLPResult(C)
+    is null do engineErrorMessage())
+  else WrongArg("a raw matrix"));
+setupfun("rawConeLatticeInteriorPoint",rawConeLatticeInteriorPoint);
+
 -- Local Variables:
 -- compile-command: "echo \"make: Entering directory \\`$M2BUILDDIR/Macaulay2/d'\" && make -C $M2BUILDDIR/Macaulay2/d interface.o "
 -- End:

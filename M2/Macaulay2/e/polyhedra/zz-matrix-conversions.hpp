@@ -24,6 +24,9 @@ std::vector<int64_t> toInt64RowMajor(const Matrix* M, const std::string& what);
 // cols[j] must have length r.
 const Matrix* columnsToMatrix(int r, const std::vector<std::vector<int>>& cols);
 
+// The nrows x ncols matrix over ZZ with entry (i,j) = A[i * ncols + j].
+const Matrix* int64RowMajorToMatrix(int nrows, int ncols, const std::vector<int64_t>& A);
+
 }  // namespace M2::polyhedra
 
 #endif

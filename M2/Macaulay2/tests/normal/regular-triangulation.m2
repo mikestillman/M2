@@ -1,13 +1,19 @@
 -- Tests for rawRegularTriangulation (e/interface/polyhedra.h; the code is in
--- e/polyhedra/regular-triangulation.cpp): the regular triangulation of a
+-- e/polyhedra/regular-triangulation*.cpp): the regular triangulation of a
 -- point or vector configuration (the columns of V) given by height levels
 -- (the rows of H), compared lexicographically, with remaining ties broken
--- by the column index (a smaller index is lifted higher).
+-- by the column index (a smaller index is lifted higher).  The optional
+-- third argument chooses the algorithm: 0 incremental (the default), 1 subset.
 
 debug Core
 
--- the cells, as a list of sorted lists of 0-based column indices
-cells = (V, H) -> entries transpose map(ZZ, rawRegularTriangulation(raw V, raw H))
+-- the cells, as a list of sorted lists of 0-based column indices; also
+-- checks that both algorithms agree
+cells = (V, H) -> (
+    T := entries transpose map(ZZ, rawRegularTriangulation(raw V, raw H));
+    assert(T == entries transpose map(ZZ, rawRegularTriangulation(raw V, raw H, 0)));
+    assert(T == entries transpose map(ZZ, rawRegularTriangulation(raw V, raw H, 1)));
+    T)
 noHeights = V -> map(ZZ^0, ZZ^(numColumns V), 0)
 -- sum of |det| over the cells: the normalized volume, for a point configuration
 vol = (V, cs) -> sum(cs, c -> abs det V_c)
@@ -92,3 +98,6 @@ assert(try (cells(V ** QQ, noHeights V); false) else true)
 -- wrong arguments
 assert(try (rawRegularTriangulation(raw V); false) else true)
 assert(try (rawRegularTriangulation(raw V, 3); false) else true)
+assert(try (rawRegularTriangulation(raw V, raw noHeights V, 2); false) else true)
+assert(try (rawRegularTriangulation(raw V, raw noHeights V, "subset"); false) else true)
+assert(try (rawRegularTriangulation(raw V, raw noHeights V, 0, 1); false) else true)

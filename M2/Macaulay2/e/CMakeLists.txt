@@ -166,6 +166,7 @@ set(SRCLIST
   cytools/lattice_points
   cytools/lattice-points-normaliz
   cytools/cone-interior-point
+  polyhedra/cone-lp
   polyhedra/regular-triangulation
   polyhedra/zz-matrix-conversions
   BasicPoly
@@ -510,6 +511,7 @@ if(BUILD_TESTING)
     unit-tests/fromStream.cpp
     unit-tests/LatticePointsTest.cpp
     unit-tests/RegularTriangulationTest.cpp
+    unit-tests/ConeLPTest.cpp
     unit-tests/testMain.cpp # not needed, except for GC_INIT
 
     unit-tests/OverflowTest.cpp

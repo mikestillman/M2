@@ -5,8 +5,10 @@
 #include "m2-types.h"
 
 #if defined(__cplusplus)
+class Computation;
 class Matrix;
 #else
+typedef struct Computation Computation;
 typedef struct Matrix Matrix;
 #endif
 
@@ -67,6 +69,67 @@ extern "C" {
 const Matrix /* or null */ *rawRegularTriangulation(const Matrix *V,
                                                     const Matrix *H,
                                                     int algorithm);
+
+/** \brief Live cone LPs: is the open cone {x in RR^n : z_i . x > 0 for all
+ * rows z_i} nonempty?  The rows can be added and deleted, and each solve
+ * starts from the previous one (warm start).  See polyhedra/cone-lp.hpp for
+ * the LP, and live-cone-lp-design.md.
+ *
+ * A cone LP is a Computation (RawComputation at top level), used as
+ *   C = rawConeLP n;  ids = rawConeLPAddRows(C, raw Z);  ...
+ *   rawStartComputation C;  rawConeLPResult C   -- in d/interface.dd
+ * Adding or deleting rows sets the status (rawStatus1) to COMP_NOT_STARTED;
+ * rawStartComputation solves the LP, and sets it to COMP_DONE, or to
+ * COMP_ERROR if the LP solver failed (the result status is then Unknown).
+ * The result can only be read in those two states.
+ *
+ * Every function below gives an error (ERROR, and the stated error return)
+ * if C is not a cone LP.  Row ids are small nonnegative integers, new for
+ * every row added.
+ *
+ * \ingroup polyhedra
+ */
+
+/** \brief A cone LP with n >= 0 variables and no rows (null if n < 0). */
+Computation /* or null */ *rawConeLP(int n);
+
+/** \brief Adds the rows of Z (a k x n matrix over ZZ, entries < 2^63 in
+ * absolute value); returns the k new row ids, or null. */
+M2_arrayintOrNull rawConeLPAddRows(Computation *C, const Matrix *Z);
+
+/** \brief Deletes the rows with these ids.  Returns false, and deletes
+ * nothing, if an id is not a current row or occurs twice. */
+M2_bool rawConeLPDeleteRows(Computation *C, M2_arrayint ids);
+
+/** \brief Is z_i . w > 0 for every current row (exactly)?  w is a 1 x n
+ * matrix over ZZ.  1 yes, 0 no, -1 error. */
+int rawConeLPIsInterior(Computation *C, const Matrix *w);
+
+/** \brief The ids of the current rows, by position (null on error). */
+M2_arrayintOrNull rawConeLPRowIds(Computation *C);
+
+/** \brief The current rows, by position: an m x n matrix over ZZ. */
+const Matrix /* or null */ *rawConeLPRows(Computation *C);
+
+/** \brief {solves, coldRestarts, failures} (null on error). */
+M2_arrayintOrNull rawConeLPStats(Computation *C);
+
+/** \brief The result of the last solve.  rawConeLPResultStatus: 0 Interior,
+ * 1 Empty, 2 Unknown; -1 (with an error) if C is not a cone LP or the rows
+ * changed since the last solve.  The other functions may only be called
+ * after rawConeLPResultStatus returned 0, 1 or 2: rawConeLPResultLength
+ * gives the lengths of w (which = 0), x (1) and y (2); then the entries.
+ * See LiveConeLP::Result for their meaning. */
+int rawConeLPResultStatus(Computation *C);
+double rawConeLPResultT(Computation *C);
+int rawConeLPResultLength(Computation *C, int which);
+int64_t rawConeLPResultW(Computation *C, int i);
+double rawConeLPResultX(Computation *C, int i);
+double rawConeLPResultY(Computation *C, int i);
+
+/** \brief One shot: a cone LP with the rows of Z (an m x n matrix over ZZ),
+ * solved once (null on error).  Read the answer with rawConeLPResult*. */
+Computation /* or null */ *rawConeLatticeInteriorPoint(const Matrix *Z);
 
 #if defined(__cplusplus)
 }

@@ -7,7 +7,7 @@
 #include "exceptions.hpp"          // for exc::engine_error, exc::internal_error
 #include "matrices/matrix-con.hpp" // for MatrixConstructor
 #include "matrices/matrix.hpp"     // for Matrix (get_ring, n_rows, n_cols, elem)
-#include "rings/ZZ.hpp"            // for RingZZ (make_FreeModule, from_long)
+#include "rings/ZZ.hpp"            // for RingZZ (make_FreeModule, from_long, from_int)
 #include "rings/ring.hpp"          // for globalZZ
 #include "rings/ringelem.hpp"      // for ring_elem::get_mpz
 
@@ -35,6 +35,25 @@ bool mpzToInt64(mpz_srcptr z, int64_t& result)
       mpz_export(&u, &count, -1, sizeof(u), 0, 0, z);  // |z|
       result = mpz_sgn(z) < 0 ? -static_cast<int64_t>(u) : static_cast<int64_t>(u);
       return true;
+    }
+}
+
+// The integer a, as an element of ZZ.  Does not assume that long has 64
+// bits.
+ring_elem int64ToZZ(int64_t a)
+{
+  if constexpr (sizeof(long) >= sizeof(int64_t))
+    return globalZZ->from_long(static_cast<long>(a));
+  else
+    {
+      const uint64_t u = a < 0 ? 0 - static_cast<uint64_t>(a) : static_cast<uint64_t>(a);
+      mpz_t z;
+      mpz_init(z);
+      mpz_import(z, 1, -1, sizeof(u), 0, 0, &u);
+      if (a < 0) mpz_neg(z, z);
+      ring_elem result = globalZZ->from_int(z);
+      mpz_clear(z);
+      return result;
     }
 }
 
@@ -72,6 +91,20 @@ const Matrix* columnsToMatrix(int r, const std::vector<std::vector<int>>& cols)
       for (int i = 0; i < r; i++)
         mat.set_entry(i, j, globalZZ->from_long(cols[j][i]));
     }
+  return mat.to_matrix();
+}
+
+const Matrix* int64RowMajorToMatrix(int nrows, int ncols, const std::vector<int64_t>& A)
+{
+  if (A.size() != static_cast<size_t>(nrows) * ncols)
+    throw exc::internal_error("int64RowMajorToMatrix: wrong number of entries");
+  MatrixConstructor mat(globalZZ->make_FreeModule(nrows), ncols);
+  for (int i = 0; i < nrows; i++)
+    for (int j = 0; j < ncols; j++)
+      {
+        const int64_t a = A[static_cast<size_t>(i) * ncols + j];
+        if (a != 0) mat.set_entry(i, j, int64ToZZ(a));
+      }
   return mat.to_matrix();
 }
 

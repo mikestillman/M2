@@ -1383,6 +1383,116 @@ wallCircuits = method()
 wallCircuits Triangulation := T -> T.cache.wallCircuits ??= computeWallCircuits(matrix T, max T)
 wallCircuits(Matrix, List) := (A, tri) -> wallCircuits triangulation(A, tri)
 
+-- wallTable T: the wall circuits of T (the same rows as wallCircuits T), as
+-- a MutableHashTable with keys
+--   {inTri, notInTri} => {count, row}  for each distinct oriented circuit:
+--                        count = the number of facets (with two apexes) and
+--                        insertion walls giving it, row = the
+--                        circuit (a list of length numcols matrix T)
+--   "insertion"       => a MutableHashTable  v => sigma: for each unused
+--                        column v, the simplex sigma whose cone contains v
+--                        (its insertion wall is sigma | {v}, see insertionWalls)
+-- Cached in T (T.cache#"wallTable").  If T was made by a flip of a
+-- triangulation whose wall table and flip data were known (see
+-- flipTriangulation), it is updated from them (updatedWallTable): a flip
+-- changes only the walls on the facets of the simplices it removes and adds.
+-- For regularity tests along flip walks.  Not exported.
+wallTable = method()
+wallTable Triangulation := MutableHashTable => T -> (
+    if T.cache#?"wallTable" then return T.cache#"wallTable";
+    W := if T.cache#?"wallChange" then (
+            change := T.cache#"wallChange";
+            remove(T.cache, "wallChange");  -- do not keep the parent's data alive
+            updatedWallTable(matrix T, change))
+        else newWallTable(matrix T, max T);
+    T.cache#"wallTable" = W)
+
+-- wallTableKeys W: the keys {inTri, notInTri} of the circuits in W
+wallTableKeys = W -> select(keys W, k -> k =!= "insertion")
+
+-- wallTableAdd(W, M, c, a), wallTableDrop(W, M, c, a): count the wall c (a
+-- list of columns of M) with apex a (c - {a} a simplex of the triangulation)
+-- in, or out of, the wall table W.  The circuit of c is oriented positive on a, as
+-- in computeWallCircuits.
+wallKey = (M, c, a) -> (
+    z := circuitOf(M, c);
+    if z#(position(c, i -> i == a)) < 0 then z = - z;
+    (z, {c_(positions(z, zi -> zi > 0)), c_(positions(z, zi -> zi < 0))}))
+wallTableAdd = (W, M, c, a) -> (
+    (z, key) := wallKey(M, c, a);
+    if W#?key then W#key = {W#key#0 + 1, W#key#1}
+    else (
+        row := new MutableList from (numcols M : 0);
+        scan(#c, k -> row#(c#k) = z#k);
+        W#key = {1, toList row}))
+wallTableDrop = (W, M, c, a) -> (
+    (z, key) := wallKey(M, c, a);
+    if W#key#0 == 1 then remove(W, key) else W#key = {W#key#0 - 1, W#key#1})
+
+-- newWallTable(M, tri): the wall table (see wallTable) of the triangulation
+-- tri of the columns of M, from scratch.
+-- Each facet with two apexes counts once (several facets can give the same
+-- wall c, e.g. three when a column is inside a triangle: so not
+-- wallsAndApexes, which removes repeated pairs (c, apex)).
+newWallTable = (M, tri) -> (
+    W := new MutableHashTable;
+    apexes := new MutableHashTable;
+    for s in tri do for i from 0 to #s - 1 do (
+        f := drop(s, {i, i});
+        apexes#f = append(apexes#f ?? {}, s#i));
+    for f in keys apexes do (
+        a := apexes#f;
+        if #a == 2 then wallTableAdd(W, M, sort(f | a), first a));
+    ins := new MutableHashTable;
+    for cv in insertionWalls(M, tri) do (
+        (c, v) := cv;
+        ins#v = delete(v, c);
+        wallTableAdd(W, M, c, v));
+    W#"insertion" = ins;
+    W)
+
+-- updatedWallTable(M, (W, D, outgoing, incoming)): the wall table of the
+-- triangulation obtained from one with wall table W and flip data D (neither
+-- is changed) by removing the simplices in the Set outgoing and adding those
+-- in the List incoming, keeping the set of used columns (a flip along a
+-- circuit with both sides of size >= 2).  The walls that change are those on
+-- the facets of the removed and added simplices: a facet f with apexes
+-- {a1, a2} (f | {ai} simplices) gives the wall sort(f | {a1, a2}), with apex
+-- a1.  As in updatedFlipData, the facets of the removed simplices are
+-- visited first.  An unused column v whose simplex is removed gets the added
+-- simplex whose cone contains it.
+updatedWallTable = method()
+updatedWallTable(Matrix, Sequence) := MutableHashTable => (M, change) -> (
+    (W0, D, outgoing, incoming) := change;
+    W := copy W0;
+    facets := new MutableHashTable;  -- the facets visited => their apexes now
+    apexesOf := f -> if facets#?f then facets#f else D#"facets"#f ?? {};
+    for s in keys outgoing do for i from 0 to #s - 1 do (
+        f := drop(s, {i, i});
+        a := apexesOf f;
+        if #a == 2 then wallTableDrop(W, M, sort(f | a), first a);
+        facets#f = delete(s#i, a));
+    for s in incoming do for i from 0 to #s - 1 do (
+        f := drop(s, {i, i});
+        a := append(apexesOf f, s#i);
+        facets#f = a;
+        if #a == 2 then wallTableAdd(W, M, sort(f | a), first a));
+    -- insertion walls
+    ins := copy W0#"insertion";
+    for v in keys ins do if outgoing#?(ins#v) then (
+        wallTableDrop(W, M, sort append(ins#v, v), v);
+        sigma := for t in incoming do (
+            c := sort append(t, v);
+            z := circuitOf(M, c);
+            p := position(c, i -> i == v);
+            if all(#c, k -> k == p or z#k * z#p <= 0) then break t);
+        if sigma === null then
+            error "internal error: updatedWallTable: an unused column is in no new simplex";
+        ins#v = sigma;
+        wallTableAdd(W, M, sort append(sigma, v), v));
+    W#"insertion" = ins;
+    W)
+
 -- wallRows(M, tris): the wall inequalities of many triangulations tris (lists
 -- of sorted simplices) of the columns of M, sharing one table of rows.
 -- Returns (G, rowLists): G is an integer matrix, with one row for each
@@ -1601,8 +1711,11 @@ flipTriangulation(Triangulation, HashTable, List) := Triangulation => (T, contai
     T1 := newTriangulationSorted(matrix T, vectors T, insertSorted(kept, incoming));
     -- store the change, so that flipData T1 can be built from T's flip data
     -- when needed (if both sides have size >= 2, the used columns stay the same)
-    if T.cache#?(symbol flipData) and all(affineCircuit, side -> #side >= 2) then
+    if T.cache#?(symbol flipData) and all(affineCircuit, side -> #side >= 2) then (
         T1.cache#"flipChange" = (T.cache.flipData, outgoing, incoming);
+        -- the same for the wall table (see wallTable)
+        if T.cache#?"wallTable" then
+            T1.cache#"wallChange" = (T.cache#"wallTable", T.cache.flipData, outgoing, incoming));
     T1
     )
 
@@ -7047,6 +7160,54 @@ TEST ///
   topcomRegularTriangulation
 *-  
 ///
+TEST /// -- wallTable: updated incrementally along flips, equal to the table from scratch
+debug Triangulations -- for wallTable etc. (outside the block: there it has no effect)
+-- skipped if the engine does not have rawRegularTriangulation (oneTriangulation uses it)
+if Core#"private dictionary"#?"rawRegularTriangulation" then (
+  -- sameTable(W, T): W agrees with the table from scratch, and with wallCircuits T
+  sameTable = (W, T) -> (
+      V := newWallTable(matrix T, max T);
+      assert(set wallTableKeys W === set wallTableKeys V);
+      assert all(wallTableKeys W, k -> W#k === V#k);
+      assert(set apply(wallTableKeys W, k -> W#k#1) === set apply(wallCircuits T, last));
+      -- each unused column v is in the cone of the simplex ins#v of T (when v is
+      -- on a face of several simplices, any of them gives the same circuit)
+      ins := W#"insertion";
+      assert(sort keys ins === sort keys V#"insertion");
+      assert all(keys ins, v -> member(ins#v, max T) and (
+              c := sort append(ins#v, v);
+              z := circuitOf(matrix T, c);
+              p := position(c, i -> i == v);
+              all(#c, k -> k == p or z#k * z#p <= 0))));
+  counts = new MutableHashTable from {true => 0, false => 0};
+  -- a random flip sequence from T0, checking the wall table at each step
+  walk = (T0, steps, fine) -> (
+      T := T0;
+      wallTable T;
+      for i from 1 to steps do (
+          cs := flipCircuits(T, fine);
+          if #cs == 0 then break;
+          T1 := flipTriangulation(T, simplicesContaining max T, cs#(random(#cs)));
+          if T1 === null then continue;
+          counts#(T1.cache#?"wallChange") = counts#(T1.cache#?"wallChange") + 1;
+          sameTable(wallTable T1, T1);
+          T = T1));
+  setRandomSeed 5;
+  A = transpose matrix flatten apply(3, i -> apply(3, j -> {i,j}));
+  walk(oneTriangulation A, 40, true);
+  walk(oneTriangulation(A, Fine => false), 40, false);  -- with unused columns
+  A3 = transpose matrix flatten flatten apply(3, i -> apply(3, j -> apply(2, k -> {i,j,k})));
+  walk(oneTriangulation A3, 40, true);
+  F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}};
+  for T in simplicialFans(F, Fine => false, RegularOnly => false) do walk(T, 10, false);
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0},{0,1,0},{1,1,0}};
+  walk(oneStarFan C, 40, true);
+  walk(oneSimplicialFan(C, Fine => false), 40, false);
+  -- both the incremental update and the computation from scratch were used
+  assert(counts#true > 100 and counts#false > 10);
+)
+///
+
 TEST /// -- cone LPs: examples, errors, and random add/delete sequences
 debug Triangulations -- for coneInteriorLatticePoint (outside the block: there it has no effect)
 -- skipped if the engine does not have rawConeLP

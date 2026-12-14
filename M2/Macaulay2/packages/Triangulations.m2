@@ -812,7 +812,7 @@ oneRegularTriangulationCells(Matrix, Boolean) := List => (M, isPointSet) -> (
         h := apply(cols, v -> (sum(v, x -> x^2)) / (sum(u, v, (a, b) -> a * b)));
         return regularCells(M, matrix {h}, 0));
     -- totally cyclic, if the star fan of the heights (1; |v|^2) is complete
-    levels := matrix {toList(n : 1)} || delaunayWeights M;
+    levels := matrix(ring M, {toList(n : 1), first entries delaunayWeights M});
     cells := regularCells(M, levels, 0);
     if cells =!= null and isCompleteFan cells then return cells;
     max first triangulations(M, Homogenize => false, Fine => false, RegularOnly => true)
@@ -1061,17 +1061,25 @@ regularStarFan Matrix := Triangulation => A ->
 -- starFanFromHeights(A, H, fn): regularStarFan(A, H), with fn (the name of the
 -- calling function) in the error messages.
 starFanFromHeights = method()
+-- The checks on A (no zero column; the origin in the interior, i.e. the fan
+-- is complete) do not depend on the heights: once they pass, A.cache records
+-- it, together with the list of columns shared by all the fans on A.  Callers
+-- making many star fans on the same matrix (StringTorics: one per class) then
+-- skip them.  (For 19 columns, 61 cones, the checks took 0.6 ms of 0.9 ms.)
 starFanFromHeights(Matrix, Matrix, String) := Triangulation => (A, H, fn) -> (
     configurationRing(A, fn);
-    if any(entries transpose A, c -> all(c, x -> x == 0)) then
+    checked := A.cache#?"starFanColumns";
+    if not checked and any(entries transpose A, c -> all(c, x -> x == 0)) then
         error(fn | ": expected the columns to be nonzero (the origin is added)");
     n := numColumns A;
     Hl := heightLevels(H, n, fn);
-    levels := matrix(ring Hl, {toList(n : 1)}) || Hl;
+    -- the levels (1, ..., 1), then those of H (built from lists: || is slow)
+    levels := matrix(ring Hl, prepend(toList(n : 1), entries Hl));
     cells := regularCells(A, levels, 0);
-    if cells === null or not isCompleteFan cells then
+    if cells === null or (not checked and not isCompleteFan cells) then
         error(fn | ": expected the origin in the interior of the convex hull of the columns");
-    newTriangulationSorted(A, transpose entries A, cells))
+    vecs := A.cache#"starFanColumns" ??= transpose entries A;
+    newTriangulationSorted(A, vecs, cells))
 
 -- regularStarTriangulation(A, h): the regular star triangulation of the point
 -- set A + origin (the origin is the last column) given by the heights h on A,

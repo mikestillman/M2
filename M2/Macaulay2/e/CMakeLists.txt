@@ -49,6 +49,7 @@ set(HFILES
 
 # these files are include only.
 set(HPPONLYFILES
+  polyhedra/regular-triangulation-detail.hpp
   MemoryBlock.hpp
   NCAlgebras/Range.hpp
   basic-rings/vector-arithmetic.hpp
@@ -121,6 +122,7 @@ set(CPPONLYFILES
   interface/cone.h
   interface/polyhedra.cpp
   interface/polyhedra.h
+  polyhedra/regular-triangulation-incremental.cpp
   interface/factory.cpp
   interface/factory.h
   interface/flint.cpp

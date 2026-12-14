@@ -69,8 +69,28 @@ std::vector<std::vector<int>> regularTriangulation(
     const std::vector<int64_t>& H,
     RegularTriangulationArithmetic arith = RegularTriangulationArithmetic::Automatic);
 
+// The same triangulation (same input, output, arithmetic and exceptions),
+// computed by the incremental (beneath-beyond) algorithm of
+// regular-triangulation.tex instead of the subset algorithm: the points are
+// inserted in index order into a triangulation of the lifted cone.  The
+// subset algorithm examines all C(n, r) subsets; this one takes time roughly
+// proportional to n times the number of cells.
+std::vector<std::vector<int>> regularTriangulationIncremental(
+    int r,
+    int n,
+    const std::vector<int64_t>& V,
+    int k,
+    const std::vector<int64_t>& H,
+    RegularTriangulationArithmetic arith = RegularTriangulationArithmetic::Automatic);
+
 // Whether __int128 is available in this build.
 bool regularTriangulationHasInt128();
+
+// The algorithm used by the engine-matrix version below.  Both give the
+// same answer; the incremental one is much faster except for tiny inputs,
+// and the subset one is kept as an independent check.  The values are those
+// of the algorithm argument of rawRegularTriangulation.
+enum class RegularTriangulationAlgorithm { Incremental = 0, Subset = 1 };
 
 // The same, for engine matrices (Automatic arithmetic):
 //   V : r x n over ZZ, columns v_0, ..., v_{n-1};
@@ -79,7 +99,10 @@ bool regularTriangulationHasInt128();
 // 0-based indices, in lexicographic order); c = 0 if there are no cells.
 // Throws exc::engine_error if V or H is not over ZZ, the numbers of columns
 // differ, an entry is at least 2^63 in absolute value, or as above.
-const Matrix* regularTriangulation(const Matrix* V, const Matrix* H);
+const Matrix* regularTriangulation(
+    const Matrix* V,
+    const Matrix* H,
+    RegularTriangulationAlgorithm algorithm = RegularTriangulationAlgorithm::Incremental);
 
 }  // namespace M2::polyhedra
 

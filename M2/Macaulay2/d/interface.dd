@@ -4684,24 +4684,27 @@ export rawConeInteriorPoint(e:Expr):Expr := (
   );
 setupfun("rawConeInteriorPoint",rawConeInteriorPoint);
 
--- rawRegularTriangulation(V, H): V an r x n matrix over ZZ (columns are the
--- points or vectors), H a k x n matrix over ZZ (rows are height levels).
--- Returns the r x c matrix over ZZ whose columns are the cells (0-based
--- column indices of V).  See e/interface/polyhedra.h.
+-- rawRegularTriangulation(V, H) or rawRegularTriangulation(V, H, algorithm):
+-- V an r x n matrix over ZZ (columns are the points or vectors), H a k x n
+-- matrix over ZZ (rows are height levels), algorithm 0 (incremental, the
+-- default) or 1 (subset).  Returns the r x c matrix over ZZ whose columns
+-- are the cells (0-based column indices of V).  See e/interface/polyhedra.h.
 export rawRegularTriangulation(e:Expr):Expr := (
   when e is s:Sequence do (
-  if length(s) == 2 then (
+  if length(s) == 2 || length(s) == 3 then (
   when s.0 is wV:RawMatrixCell do (V := wV.p;
   when s.1 is wH:RawMatrixCell do (H := wH.p;
+  if length(s) == 3 && !isSmallInt(s.2) then WrongArgSmallInteger(3) else (
+    algorithm := if length(s) == 3 then getSmallInt(s.2) else 0;
     toExpr(Ccode(RawMatrixOrNull,
       "rawRegularTriangulation(",
-        V, ",", H,
+        V, ",", H, ",", algorithm,
       ")"
     ))
-  ) else WrongArg(2, "a raw matrix")
+  )) else WrongArg(2, "a raw matrix")
   ) else WrongArg(1, "a raw matrix")
-  ) else WrongNumArgs(2)
-  ) else WrongNumArgs(2)
+  ) else WrongNumArgs(2, 3)
+  ) else WrongNumArgs(2, 3)
   );
 setupfun("rawRegularTriangulation",rawRegularTriangulation);
 

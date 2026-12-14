@@ -33,6 +33,10 @@ extern "C" {
  * \param H A k x n matrix over ZZ (k >= 0) whose rows are height levels,
  *          compared lexicographically; remaining ties are broken by the
  *          point index (a smaller index is lifted higher).
+ * \param algorithm 0: the incremental (beneath-beyond) algorithm, the
+ *          default at top level; 1: the subset algorithm, which tests all
+ *          r-subsets (slow, except for tiny inputs; kept as a check).  Both
+ *          give the same answer.
  * \return The r x c matrix over ZZ whose columns are the c maximal cells
  *         (sorted 0-based column indices of V, in lexicographic order):
  *         a regular triangulation of conv(V), or, for a vector configuration
@@ -40,7 +44,8 @@ extern "C" {
  *         For invalid heights there are no cells (c = 0).  The triangulation
  *         need not be fine.  Returns null, with an error message, if the
  *         input is not as above, an entry is at least 2^63 in absolute
- *         value, or the computation is interrupted.
+ *         value, algorithm is not 0 or 1, or the computation is
+ *         interrupted.
  *
  * See polyhedra/regular-triangulation.hpp for the precise definition.
  *
@@ -50,6 +55,8 @@ extern "C" {
  *   -- the unit square, homogenized; heights raise the second point
  *   V = matrix {{1,1,1,1},{0,1,0,1},{0,0,1,1}}
  *   map(ZZ, rawRegularTriangulation(raw V, raw matrix {{0,1,0,0}}))
+ *   -- the same, by the subset algorithm:
+ *   -- rawRegularTriangulation(raw V, raw matrix {{0,1,0,0}}, 1)
  *     -- | 0 0 |
  *     -- | 1 2 |
  *     -- | 3 3 |       cells {0,1,3} and {0,2,3}
@@ -58,7 +65,8 @@ extern "C" {
  * \ingroup polyhedra
  */
 const Matrix /* or null */ *rawRegularTriangulation(const Matrix *V,
-                                                    const Matrix *H);
+                                                    const Matrix *H,
+                                                    int algorithm);
 
 #if defined(__cplusplus)
 }

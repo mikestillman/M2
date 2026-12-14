@@ -2,148 +2,20 @@
 
 #include "polyhedra/regular-triangulation.hpp"
 
-#include <flint/flint.h>  // for slong, ulong
-#include <flint/fmpz.h>   // for fmpz, and fmpz arithmetic
-
 #include <cmath>    // for std::log2, std::fabs
 #include <cstddef>  // for size_t
 #include <string>   // for std::string, std::to_string
-#include <utility>  // for std::swap
 #include <vector>   // for std::vector
 
 #include "exceptions.hpp"                       // for exc::engine_error, exc::overflow_exception
 #include "interrupted.hpp"                      // for system_interrupted
 #include "matrices/matrix.hpp"                  // for Matrix (n_rows, n_cols)
+#include "polyhedra/regular-triangulation-detail.hpp"  // for bareissDet, runRegularTriangulation
 #include "polyhedra/zz-matrix-conversions.hpp"  // for toInt64RowMajor, columnsToMatrix
 
 namespace M2::polyhedra {
 
 namespace {
-
-////////////////////////////////////////////////////////////////////////
-// Exact integer arithmetic.
-//
-// The computation below is a template over an arithmetic policy Arith,
-// which provides:
-//   Arith::Value                      the integer type
-//   Arith::Buffer                     owns n Values (initialized to 0,
-//                                     cleared on destruction), not copyable;
-//                                     Buffer(n), operator[](i), data()
-//   set(x, int64_t a)                 x = a
-//   set(x, a)                         x = a
-//   neg(x, a)                         x = -a
-//   mul(x, a, b)                      x = a*b
-//   addmul(x, a, b)                   x += a*b
-//   fmms(x, a, b, c, d)               x = a*b - c*d
-//   divexact(x, a, b)                 x = a/b         (b divides a)
-//   sgn(a)                            -1, 0, 1
-//   swap(a, b)                        exchange the values
-// Results go to the first argument, as in FLINT.
-////////////////////////////////////////////////////////////////////////
-
-#ifdef __SIZEOF_INT128__
-struct Int128Arithmetic
-{
-  using Value = __int128;
-
-  class Buffer
-  {
-   public:
-    explicit Buffer(size_t n) : mData(n, 0) {}
-    Value& operator[](size_t i) { return mData[i]; }
-    const Value& operator[](size_t i) const { return mData[i]; }
-    Value* data() { return mData.data(); }
-
-   private:
-    std::vector<Value> mData;
-  };
-
-  static void set(Value& x, int64_t a) { x = a; }
-  static void set(Value& x, const Value& a) { x = a; }
-  static void neg(Value& x, const Value& a) { x = -a; }
-  static void mul(Value& x, const Value& a, const Value& b) { x = a * b; }
-  static void addmul(Value& x, const Value& a, const Value& b) { x += a * b; }
-  static void fmms(Value& x,
-                   const Value& a,
-                   const Value& b,
-                   const Value& c,
-                   const Value& d)
-  {
-    x = a * b - c * d;
-  }
-  static void divexact(Value& x, const Value& a, const Value& b) { x = a / b; }
-  static int sgn(const Value& a) { return (a > 0) - (a < 0); }
-  static void swap(Value& a, Value& b) { std::swap(a, b); }
-};
-#endif
-
-struct FmpzArithmetic
-{
-  using Value = fmpz;
-
-  class Buffer
-  {
-   public:
-    explicit Buffer(size_t n) : mData(new fmpz[n]), mSize(n)
-    {
-      for (size_t i = 0; i < mSize; i++) fmpz_init(&mData[i]);
-    }
-    ~Buffer()
-    {
-      for (size_t i = 0; i < mSize; i++) fmpz_clear(&mData[i]);
-      delete[] mData;
-    }
-    Buffer(const Buffer&) = delete;
-    Buffer& operator=(const Buffer&) = delete;
-    Value& operator[](size_t i) { return mData[i]; }
-    const Value& operator[](size_t i) const { return mData[i]; }
-    Value* data() { return mData; }
-
-   private:
-    fmpz* mData;
-    size_t mSize;
-  };
-
-  static void set(Value& x, int64_t a)
-  {
-    if constexpr (sizeof(slong) >= sizeof(int64_t))
-      fmpz_set_si(&x, static_cast<slong>(a));
-    else
-      {
-        // slong is 32 bits: build |a| from two 32-bit halves
-        const uint64_t u = a < 0 ? 0 - static_cast<uint64_t>(a)
-                                 : static_cast<uint64_t>(a);
-        fmpz_set_ui(&x, static_cast<ulong>(u >> 32));
-        fmpz_mul_2exp(&x, &x, 32);
-        fmpz_add_ui(&x, &x, static_cast<ulong>(u & 0xffffffffu));
-        if (a < 0) fmpz_neg(&x, &x);
-      }
-  }
-  static void set(Value& x, const Value& a) { fmpz_set(&x, &a); }
-  static void neg(Value& x, const Value& a) { fmpz_neg(&x, &a); }
-  static void mul(Value& x, const Value& a, const Value& b)
-  {
-    fmpz_mul(&x, &a, &b);
-  }
-  static void addmul(Value& x, const Value& a, const Value& b)
-  {
-    fmpz_addmul(&x, &a, &b);
-  }
-  static void fmms(Value& x,
-                   const Value& a,
-                   const Value& b,
-                   const Value& c,
-                   const Value& d)
-  {
-    fmpz_fmms(&x, &a, &b, &c, &d);
-  }
-  static void divexact(Value& x, const Value& a, const Value& b)
-  {
-    fmpz_divexact(&x, &a, &b);
-  }
-  static int sgn(const Value& a) { return fmpz_sgn(&a); }
-  static void swap(Value& a, Value& b) { fmpz_swap(&a, &b); }
-};
 
 ////////////////////////////////////////////////////////////////////////
 // The computation (see regular-triangulation.tex for the notation)
@@ -219,48 +91,11 @@ class RegularTriangulationComputation
   const Value& v(int i, int j) const { return mV[static_cast<size_t>(i) * mN + j]; }
   const Value& h(int l, int j) const { return mH[static_cast<size_t>(l) * mN + j]; }
 
-  // det = determinant of the m x m matrix mScratch (row-major), by
-  // fraction-free (Bareiss) elimination with row pivoting.  mScratch is
-  // overwritten; mTemps[TMP] is used.  Every intermediate entry is a minor of
-  // the input, and every product formed is a product of two minors (this is
-  // what the __int128 bound relies on).
+  // det = determinant of the r x r matrix mScratch (row-major); mScratch is
+  // overwritten.
   void bareissDet(Value& det)
   {
-    const int m = mR;
-    Value* a = mScratch.data();
-    Value& tmp = mTemps[TMP];
-    bool negate = false;
-    const Value* prev = &mTemps[ONE];
-    for (int k = 0; k < m - 1; k++)
-      {
-        if (Arith::sgn(a[k * m + k]) == 0)
-          {
-            int i = k + 1;
-            while (i < m and Arith::sgn(a[i * m + k]) == 0) i++;
-            if (i == m)
-              {
-                Arith::set(det, int64_t{0});
-                return;
-              }
-            for (int j = k; j < m; j++) Arith::swap(a[k * m + j], a[i * m + j]);
-            negate = not negate;
-          }
-        // Row k and column k are not changed in this step, and rows < k are
-        // not changed (or swapped) after it: so piv, a[i*m+k] and *prev stay
-        // valid while row i is updated.
-        const Value& piv = a[k * m + k];
-        for (int i = k + 1; i < m; i++)
-          for (int j = k + 1; j < m; j++)
-            {
-              Arith::fmms(tmp, a[i * m + j], piv, a[i * m + k], a[k * m + j]);
-              Arith::divexact(a[i * m + j], tmp, *prev);
-            }
-        prev = &piv;
-      }
-    if (negate)
-      Arith::neg(det, a[m * m - 1]);
-    else
-      Arith::set(det, a[m * m - 1]);
+    detail::bareissDet<Arith>(det, mScratch.data(), mR, mTemps[TMP], mTemps[ONE]);
   }
 
   // Sets the current subset and computes D_S.  Returns D_S != 0.
@@ -350,7 +185,12 @@ class RegularTriangulationComputation
   Buffer mTemps;
 };
 
-// Whether all values computed fit comfortably in __int128.
+
+}  // namespace
+
+namespace detail {
+// Whether all values computed fit comfortably in __int128 (declared in
+// exact-arithmetic.hpp; it applies to both algorithms).
 //
 // Every determinant computed is a minor of some M_{S,q}(H_l) (the
 // (r+1) x (r+1) matrix with columns (v_s, H_{l,s}) and (v_q, H_{l,q})), and has
@@ -359,7 +199,8 @@ class RegularTriangulationComputation
 // the height row, gives |minor| <= B := (r+1) G N^r.  Bareiss forms
 // differences of two products of minors (<= 2 B^2), and the dot products
 // <y, x> are sums of r+1 products of a minor and an entry (<= (r+1) B^2).
-// We require (r+2) B^2 < 2^126.
+// We require (r+2) B^2 < 2^126.  The incremental algorithm computes the same
+// kinds of values (and minors of V of size < r).
 bool fitsInt128Bound(int r,
                      int n,
                      const std::vector<int64_t>& V,
@@ -388,24 +229,11 @@ bool fitsInt128Bound(int r,
   return 2 * log2B + std::log2(static_cast<long double>(r + 2)) < 126;
 }
 
-}  // namespace
-
-bool regularTriangulationHasInt128()
-{
-#ifdef __SIZEOF_INT128__
-  return true;
-#else
-  return false;
-#endif
-}
-
-std::vector<std::vector<int>> regularTriangulation(
-    int r,
-    int n,
-    const std::vector<int64_t>& V,
-    int k,
-    const std::vector<int64_t>& H,
-    RegularTriangulationArithmetic arith)
+void checkRegularTriangulationInput(int r,
+                                    int n,
+                                    const std::vector<int64_t>& V,
+                                    int k,
+                                    const std::vector<int64_t>& H)
 {
   if (r < 1 or n < r or k < 0)
     throw exc::engine_error(
@@ -429,28 +257,34 @@ std::vector<std::vector<int>> regularTriangulation(
                                       + std::to_string(j1) + " and "
                                       + std::to_string(j2) + " are equal");
       }
-
-  if (arith == RegularTriangulationArithmetic::Fmpz)
-    return RegularTriangulationComputation<FmpzArithmetic>(r, n, V, k, H)
-        .compute();
-
-#ifdef __SIZEOF_INT128__
-  if (fitsInt128Bound(r, n, V, H))
-    return RegularTriangulationComputation<Int128Arithmetic>(r, n, V, k, H)
-        .compute();
-  if (arith == RegularTriangulationArithmetic::Int128)
-    throw exc::overflow_exception(
-        "regularTriangulation: entries too large for 128-bit arithmetic");
-#else
-  if (arith == RegularTriangulationArithmetic::Int128)
-    throw exc::engine_error(
-        "regularTriangulation: __int128 is not available");
-#endif
-  return RegularTriangulationComputation<FmpzArithmetic>(r, n, V, k, H)
-      .compute();
 }
 
-const Matrix* regularTriangulation(const Matrix* V, const Matrix* H)
+}  // namespace detail
+
+bool regularTriangulationHasInt128()
+{
+#ifdef __SIZEOF_INT128__
+  return true;
+#else
+  return false;
+#endif
+}
+
+std::vector<std::vector<int>> regularTriangulation(
+    int r,
+    int n,
+    const std::vector<int64_t>& V,
+    int k,
+    const std::vector<int64_t>& H,
+    RegularTriangulationArithmetic arith)
+{
+  return detail::runRegularTriangulation<RegularTriangulationComputation>(
+      r, n, V, k, H, arith);
+}
+
+const Matrix* regularTriangulation(const Matrix* V,
+                                   const Matrix* H,
+                                   RegularTriangulationAlgorithm algorithm)
 {
   const int r = V->n_rows();
   const int n = V->n_cols();
@@ -460,7 +294,11 @@ const Matrix* regularTriangulation(const Matrix* V, const Matrix* H)
         "regularTriangulation: V and H should have the same number of columns");
   std::vector<int64_t> Vvec = toInt64RowMajor(V, "regularTriangulation: V");
   std::vector<int64_t> Hvec = toInt64RowMajor(H, "regularTriangulation: H");
-  return columnsToMatrix(r, regularTriangulation(r, n, Vvec, k, Hvec));
+  return columnsToMatrix(
+      r,
+      algorithm == RegularTriangulationAlgorithm::Subset
+          ? regularTriangulation(r, n, Vvec, k, Hvec)
+          : regularTriangulationIncremental(r, n, Vvec, k, Hvec));
 }
 
 }  // namespace M2::polyhedra

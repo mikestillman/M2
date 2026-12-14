@@ -195,6 +195,7 @@ COMMANDS = \
 	interface/aring \
 	interface/cone \
 	interface/polyhedra \
+	polyhedra/regular-triangulation-incremental \
 	interface/cra \
 	interface/factory \
 	interface/flint \
@@ -231,6 +232,7 @@ NAMES_H = \
 	hash \
 	m2tbb \
 	monomials/ExponentVector \
+	polyhedra/regular-triangulation-detail \
 	resolutions/res-a0-pair \
 	style \
 	util

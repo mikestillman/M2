@@ -13,7 +13,7 @@
 // Every call goes through both arithmetics (__int128, when available and
 // within its bound, and FLINT fmpz), which must agree.
 
-#include <algorithm>  // for std::sort
+#include <algorithm>  // for std::sort, std::remove, std::shuffle, std::min
 #include <cstdint>    // for int64_t, INT64_MAX
 #include <cstdlib>    // for std::abs
 #include <map>        // for std::map
@@ -32,7 +32,9 @@
 #include "interface/polyhedra.h"                // for rawRegularTriangulation
 #include "matrices/matrix-con.hpp"              // for MatrixConstructor
 #include "matrices/matrix.hpp"                  // for Matrix (n_rows, n_cols, elem, get_ring)
-#include "polyhedra/regular-triangulation.hpp"  // for regularTriangulation, RegularTriangulationArithmetic,
+#include "polyhedra/regular-triangulation.hpp"  // for regularTriangulation, regularTriangulationIncremental,
+                                                //     RegularTriangulationAlgorithm,
+                                                //     RegularTriangulationArithmetic,
                                                 //     regularTriangulationHasInt128
 #include "polyhedra/zz-matrix-conversions.hpp"  // for toInt64RowMajor, columnsToMatrix
 #include "rings/ZZ.hpp"                         // for RingZZ (from_long, from_int, make_FreeModule)
@@ -41,6 +43,8 @@
 #include "rings/ringelem.hpp"                   // for ring_elem::get_mpz
 
 using M2::polyhedra::regularTriangulation;
+using M2::polyhedra::regularTriangulationIncremental;
+using M2::polyhedra::RegularTriangulationAlgorithm;
 using M2::polyhedra::RegularTriangulationArithmetic;
 using M2::polyhedra::regularTriangulationHasInt128;
 
@@ -49,11 +53,13 @@ namespace {
 using Cells = std::vector<std::vector<int>>;
 using Column = std::vector<int64_t>;
 
-// Calls regularTriangulation with V given as a list of columns and H as a
-// list of height levels, with the given arithmetic.
+// Calls regularTriangulation (or, if incremental, regularTriangulationIncremental)
+// with V given as a list of columns and H as a list of height levels, with
+// the given arithmetic.
 Cells regTriWith(RegularTriangulationArithmetic arith,
                  const std::vector<Column>& cols,
-                 const std::vector<std::vector<int64_t>>& levels)
+                 const std::vector<std::vector<int64_t>>& levels,
+                 bool incremental = false)
 {
   const int n = static_cast<int>(cols.size());
   const int r = static_cast<int>(cols[0].size());
@@ -62,26 +68,37 @@ Cells regTriWith(RegularTriangulationArithmetic arith,
     for (int i = 0; i < r; i++) V[i * n + j] = cols[j][i];
   std::vector<int64_t> H;
   for (const auto& lev : levels) H.insert(H.end(), lev.begin(), lev.end());
-  return regularTriangulation(r, n, V, static_cast<int>(levels.size()), H, arith);
+  const int k = static_cast<int>(levels.size());
+  return incremental ? regularTriangulationIncremental(r, n, V, k, H, arith)
+                     : regularTriangulation(r, n, V, k, H, arith);
 }
 
 // The same, with the default (Automatic) arithmetic.  Also runs the fmpz
-// path, and the __int128 path if it applies, and checks that all agree.
+// path, and the __int128 path if it applies, of both algorithms, and checks
+// that all agree.
 Cells regTri(const std::vector<Column>& cols,
              const std::vector<std::vector<int64_t>>& levels)
 {
   Cells T = regTriWith(RegularTriangulationArithmetic::Automatic, cols, levels);
-  EXPECT_EQ(regTriWith(RegularTriangulationArithmetic::Fmpz, cols, levels), T);
-  if (regularTriangulationHasInt128())
+  for (bool incremental : {false, true})
     {
-      try
+      EXPECT_EQ(regTriWith(RegularTriangulationArithmetic::Fmpz, cols, levels, incremental), T)
+          << (incremental ? "incremental" : "subset");
+      if (regularTriangulationHasInt128())
         {
-          EXPECT_EQ(regTriWith(RegularTriangulationArithmetic::Int128, cols, levels), T);
-      } catch (const exc::overflow_exception&)
-        {
-          // outside the __int128 bound: only fmpz applies
+          try
+            {
+              EXPECT_EQ(regTriWith(RegularTriangulationArithmetic::Int128, cols, levels, incremental),
+                        T)
+                  << (incremental ? "incremental" : "subset");
+          } catch (const exc::overflow_exception&)
+            {
+              // outside the __int128 bound: only fmpz applies
+            }
         }
     }
+  EXPECT_EQ(regTriWith(RegularTriangulationArithmetic::Automatic, cols, levels, true), T)
+      << "incremental";
   return T;
 }
 
@@ -367,6 +384,89 @@ TEST(RegularTriangulation, OneCallFRSTEqualsPerFacet)
     }
 }
 
+TEST(RegularTriangulation, IncrementalAgreesWithSubset)
+{
+  // Random small point and vector configurations in dimensions 1 to 4, with
+  // 0 to 2 height levels with many ties (and, for vector configurations,
+  // often a constant first level, so that the heights are valid; otherwise
+  // they are often not, and both algorithms must give no cells).  regTri
+  // compares the two algorithms, in both arithmetics.
+  std::mt19937 gen(2026);
+  auto pick = [&gen](int lo, int hi) {
+    return std::uniform_int_distribution<int>(lo, hi)(gen);
+  };
+  int numTrials = 0, numEmpty = 0, numNonFine = 0;
+  for (int trial = 0; trial < 3000; trial++)
+    {
+      const bool point = pick(0, 1) == 0;
+      const int d = std::vector<int>{1, 2, 2, 3, 3, 4}[pick(0, 5)];
+      const int B = pick(1, 2);
+      // all lattice points of [-B, B]^d (without 0 for a vector configuration)
+      std::vector<Column> pts{Column(d, -B)};
+      while (true)
+        {
+          Column p = pts.back();
+          int i = 0;
+          while (i < d and p[i] == B) p[i++] = -B;
+          if (i == d) break;
+          p[i]++;
+          pts.push_back(p);
+        }
+      if (not point)
+        pts.erase(std::remove(pts.begin(), pts.end(), Column(d, 0)), pts.end());
+      std::shuffle(pts.begin(), pts.end(), gen);
+      const int n = pick(d + 1, std::min<int>(static_cast<int>(pts.size()), 10));
+      std::vector<Column> cols;
+      for (int j = 0; j < n; j++)
+        {
+          Column c = pts[j];
+          if (point) c.insert(c.begin(), 1);
+          cols.push_back(c);
+        }
+      const int r = static_cast<int>(cols[0].size());
+      // skip configurations of rank < r
+      bool spans = true;
+      try
+        {
+          regTriWith(RegularTriangulationArithmetic::Fmpz, cols, {});
+      } catch (const exc::engine_error&)
+        {
+          spans = false;
+        }
+      if (not spans) continue;
+      std::vector<std::vector<int64_t>> H;
+      if (not point and pick(0, 1) == 0) H.push_back(std::vector<int64_t>(n, 1));
+      const int k = std::vector<int>{0, 1, 1, 2}[pick(0, 3)];
+      for (int l = 0; l < k; l++)
+        {
+          std::vector<int64_t> lev;
+          for (int j = 0; j < n; j++)
+            lev.push_back(std::vector<int64_t>{0, 0, 1, 2, -1, 3}[pick(0, 5)]);
+          H.push_back(lev);
+        }
+      const Cells T = regTri(cols, H);
+      numTrials++;
+      if (T.empty())
+        numEmpty++;
+      else
+        {
+          std::set<int> used;
+          for (const auto& S : T) used.insert(S.begin(), S.end());
+          if (static_cast<int>(used.size()) < n) numNonFine++;
+        }
+      if (::testing::Test::HasFailure())
+        {
+          ADD_FAILURE() << "first disagreement at trial " << trial << ", r = " << r
+                        << ", n = " << n;
+          return;
+        }
+    }
+  // the cases are varied: some have no cells, some are not fine
+  EXPECT_GT(numTrials, 2000);
+  EXPECT_GT(numEmpty, 50);
+  EXPECT_GT(numNonFine, 50);
+}
+
 TEST(RegularTriangulation, Errors)
 {
   // repeated column
@@ -375,21 +475,33 @@ TEST(RegularTriangulation, Errors)
   // rank < r
   EXPECT_THROW(regTri({{1, 0, 0}, {1, 1, 0}, {1, 2, 0}}, {}),
                exc::engine_error);
+  // the same for the incremental algorithm (regTri stops at the first throw)
+  EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Automatic,
+                          {{1, 0, 0}, {1, 1, 0}, {1, 0, 0}, {1, 0, 1}}, {}, true),
+               exc::engine_error);
+  EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Automatic,
+                          {{1, 0, 0}, {1, 1, 0}, {1, 2, 0}}, {}, true),
+               exc::engine_error);
   // sizes
   EXPECT_THROW(regularTriangulation(2, 2, {1, 0, 0}, 0, {}),
                exc::engine_error);
   EXPECT_THROW(regularTriangulation(2, 2, {1, 0, 0, 1}, 1, {0}),
                exc::engine_error);
+  EXPECT_THROW(regularTriangulationIncremental(2, 2, {1, 0, 0}, 0, {}),
+               exc::engine_error);
+  EXPECT_THROW(regularTriangulationIncremental(2, 2, {1, 0, 0, 1}, 1, {0}),
+               exc::engine_error);
   // too large for the __int128 bound: an error only if __int128 is forced
   const int64_t big = int64_t(1) << 40;
   std::vector<Column> bigCols = {{1, 0, 0, 0}, {1, big, 0, 0}, {1, 0, big, 0},
                                  {1, 0, 0, big}, {1, big, big, big}};
-  if (regularTriangulationHasInt128())
-    EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, bigCols, {}),
-                 exc::overflow_exception);
-  else
-    EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, bigCols, {}),
-                 exc::engine_error);
+  for (bool incremental : {false, true})
+    if (regularTriangulationHasInt128())
+      EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, bigCols, {}, incremental),
+                   exc::overflow_exception);
+    else
+      EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Int128, bigCols, {}, incremental),
+                   exc::engine_error);
   EXPECT_NO_THROW(regTri(bigCols, {}));
   // heights alone may be large and stay within the bound
   if (regularTriangulationHasInt128())
@@ -513,21 +625,24 @@ const Matrix* powerOfTwoMatrix(int s, unsigned long e, long a)
 
 TEST(RegularTriangulationMatrix, Examples)
 {
-  // the square (Examples 1 and 2 of the notes); rows of V are coordinates
-  const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
-  const Matrix* T = regularTriangulation(V, zeroRowMatrix(4));
-  EXPECT_EQ(T->n_rows(), 3);
-  EXPECT_EQ(T->get_ring(), globalZZ);
-  EXPECT_EQ(matrixColumns(T), (Cells{{0, 1, 2}, {1, 2, 3}}));
-  T = regularTriangulation(V, makeMatrix({{0, 1, 0, 0}}));
-  EXPECT_EQ(matrixColumns(T), (Cells{{0, 1, 3}, {0, 2, 3}}));
-  // the reflexive polygon fan (Example 3), and invalid heights: no cells
-  const Matrix* W = makeMatrix({{1, 1, 0, -1}, {0, 1, 1, -1}});
-  T = regularTriangulation(W, makeMatrix({{1, 1, 1, 1}}));
-  EXPECT_EQ(matrixColumns(T), (Cells{{0, 1}, {0, 3}, {1, 2}, {2, 3}}));
-  T = regularTriangulation(W, makeMatrix({{-1, -1, -1, -1}}));
-  EXPECT_EQ(T->n_rows(), 2);
-  EXPECT_EQ(T->n_cols(), 0);
+  for (auto alg : {RegularTriangulationAlgorithm::Incremental, RegularTriangulationAlgorithm::Subset})
+    {
+      // the square (Examples 1 and 2 of the notes); rows of V are coordinates
+      const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
+      const Matrix* T = regularTriangulation(V, zeroRowMatrix(4), alg);
+      EXPECT_EQ(T->n_rows(), 3);
+      EXPECT_EQ(T->get_ring(), globalZZ);
+      EXPECT_EQ(matrixColumns(T), (Cells{{0, 1, 2}, {1, 2, 3}}));
+      T = regularTriangulation(V, makeMatrix({{0, 1, 0, 0}}), alg);
+      EXPECT_EQ(matrixColumns(T), (Cells{{0, 1, 3}, {0, 2, 3}}));
+      // the reflexive polygon fan (Example 3), and invalid heights: no cells
+      const Matrix* W = makeMatrix({{1, 1, 0, -1}, {0, 1, 1, -1}});
+      T = regularTriangulation(W, makeMatrix({{1, 1, 1, 1}}), alg);
+      EXPECT_EQ(matrixColumns(T), (Cells{{0, 1}, {0, 3}, {1, 2}, {2, 3}}));
+      T = regularTriangulation(W, makeMatrix({{-1, -1, -1, -1}}), alg);
+      EXPECT_EQ(T->n_rows(), 2);
+      EXPECT_EQ(T->n_cols(), 0);
+    }
 }
 
 TEST(RegularTriangulationMatrix, Errors)
@@ -608,6 +723,10 @@ TEST(RegularTriangulation, Interrupted)
                exc::engine_error);
   EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Fmpz, square, {}),
                exc::engine_error);
+  EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Automatic, square, {}, true),
+               exc::engine_error);
+  EXPECT_THROW(regTriWith(RegularTriangulationArithmetic::Fmpz, square, {}, true),
+               exc::engine_error);
   const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
   EXPECT_THROW(regularTriangulation(V, zeroRowMatrix(4)), exc::engine_error);
   M2::testing::interruptRequested = false;
@@ -634,10 +753,13 @@ TEST(RegularTriangulationRaw, Example)
 {
   consumeEngineErrorMessage();
   const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
-  const Matrix* T = rawRegularTriangulation(V, makeMatrix({{0, 1, 0, 0}}));
-  ASSERT_NE(T, nullptr);
-  EXPECT_EQ(matrixColumns(T), (Cells{{0, 1, 3}, {0, 2, 3}}));
-  EXPECT_EQ(consumeEngineErrorMessage(), "");
+  for (int algorithm : {0, 1})
+    {
+      const Matrix* T = rawRegularTriangulation(V, makeMatrix({{0, 1, 0, 0}}), algorithm);
+      ASSERT_NE(T, nullptr);
+      EXPECT_EQ(matrixColumns(T), (Cells{{0, 1, 3}, {0, 2, 3}}));
+      EXPECT_EQ(consumeEngineErrorMessage(), "");
+    }
 }
 
 TEST(RegularTriangulationRaw, ErrorsGiveNull)
@@ -645,22 +767,26 @@ TEST(RegularTriangulationRaw, ErrorsGiveNull)
   consumeEngineErrorMessage();
   const Matrix* V = makeMatrix({{1, 1, 1, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}});
   // H with the wrong number of columns
-  EXPECT_EQ(rawRegularTriangulation(V, makeMatrix({{0, 0, 0}})), nullptr);
+  EXPECT_EQ(rawRegularTriangulation(V, makeMatrix({{0, 0, 0}}), 0), nullptr);
   std::string msg = consumeEngineErrorMessage();
   EXPECT_NE(msg.find("same number of columns"), std::string::npos) << msg;
   // a repeated column
   EXPECT_EQ(rawRegularTriangulation(makeMatrix({{1, 1, 1}, {0, 1, 0}, {0, 0, 0}}),
-                                    zeroRowMatrix(3)),
+                                    zeroRowMatrix(3), 0),
             nullptr);
   msg = consumeEngineErrorMessage();
   EXPECT_NE(msg.find("are equal"), std::string::npos) << msg;
+  // an unknown algorithm
+  EXPECT_EQ(rawRegularTriangulation(V, makeMatrix({{0, 1, 0, 0}}), 2), nullptr);
+  msg = consumeEngineErrorMessage();
+  EXPECT_NE(msg.find("expected algorithm"), std::string::npos) << msg;
   // interrupted
   struct ResetFlag
   {
     ~ResetFlag() { M2::testing::interruptRequested = false; }
   } reset;
   M2::testing::interruptRequested = true;
-  EXPECT_EQ(rawRegularTriangulation(V, zeroRowMatrix(4)), nullptr);
+  EXPECT_EQ(rawRegularTriangulation(V, zeroRowMatrix(4), 0), nullptr);
   msg = consumeEngineErrorMessage();
   EXPECT_NE(msg.find("interrupted"), std::string::npos) << msg;
 }

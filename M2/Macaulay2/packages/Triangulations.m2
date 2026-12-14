@@ -41,6 +41,7 @@ export {
     
     -- types defined here
     "Triangulation",
+    "ConeLPComputation",
 
     "triangulation",
     "vectors",
@@ -95,11 +96,17 @@ export {
     "Cones",
     "GaleDual",
     "Edges",
-    "Steps"
+    "Steps",
+
+    -- cone LPs
+    "coneLP",
+    "addRows",
+    "deleteRows",
+    "rowIds"
     }
 
 protect Cones
-importFrom_"Core" {"raw", "rawConeInteriorPoint"}
+importFrom_"Core" {"raw", "rawConeInteriorPoint", "rawStartComputation"}
 importFrom_"Topcom" {"callTopcom", "topcomPoints"}
 
 -----------------------------------------------------------
@@ -129,54 +136,48 @@ Chirotope == Chirotope := Boolean => (C, D) -> toString C === toString D
 ---- end of Chirotope code --------------------------------
 
 ------------------------------------------------------------------------
--- coneInteriorLatticePoint code, taken from StringTorics/MyPolyhedra --
--- this code will move.  It is just here until locations settle --------
--- For now, this code is not exported ----------------------------------
--- If the code here needs to change, also change it in StringTorics/MyPolyhedra.m2
+-- Cone LPs: is the open cone {x in RR^n : z . x > 0 for every row z} nonempty?
+-- The engine (e/polyhedra/cone-lp.hpp) solves an LP in floating point and
+-- makes an interior answer exact (an integer witness, checked exactly); an
+-- empty answer comes with the LP's duals y, from which cilpExactCertificate
+-- makes an exact (Gordan) certificate.
+--   coneLP, addRows, deleteRows, rowIds, interiorPoint: a ConeLPComputation,
+--     whose rows can change; each solve starts from the previous one.
+--   coneInteriorLatticePoint A: one cone, A x < 0 (not exported).
+-- coneInteriorLatticePoint is a copy of the one in StringTorics/MyPolyhedra
+-- (with the old engine LP); keep the two in step until StringTorics uses
+-- this one.
 ------------------------------------------------------------------------
--- coneInteriorLatticePoint A
---   A: m x n matrix over ZZ (or QQ); each ROW is an inequality A_i x <= 0
---     of the cone C = {x in RR^n | A x <= 0}.
---   Decides whether C is strictly feasible, i.e. whether there is x with
---   A x < 0 in every row (equivalently: C is full dimensional and A has no
---   zero row).  "Interior" here always means this: it depends on A, not just
---   on the set C.  E.g. for n = 0 and m > 0 the answer is false, although
---   C = RR^0 is open in RR^0.
---   Uses an LP (rawConeInteriorPoint, via glpk) in floating
---   point, then rounds, and verifies the answer exactly over ZZ.
---   Returns one of
---     {true,  v}  v in ZZ^n (a list), A v < 0 in every row.  If m > 0, then
---                 gcd(v) = 1; if m = 0, then v = 0 (and v = {} if n = 0).
---     {false, y}  y in ZZ^m (a list), y >= 0, y != 0, y^T A = 0 (Gordan
---                 certificate: no x has A x < 0).
---     {null,  r}  the LP's floating answer could not be made exact;
---                 r is the raw list {flag, tStar, ...} from rawConeInteriorPoint.
---   Only {true,_} and {false,_} are certified; {null,_} is a numerical failure.
--- For heft vectors: if degs are the degrees (a list of lists), then
---   coneInteriorLatticePoint matrix degs = {true, v} means -v is a heft vector.
 
--- private helpers (cilp: coneInteriorLatticePoint helper functions)
-cilpExactInterior := (A, x, tStar) -> (
-    -- A: matrix over ZZ, x: list of RR with A x <= -tStar, tStar > 0.
-    -- With v = x/tStar, A v <= -1, so A round(s v) <= -s + |A_i|_1/2 < 0
-    -- once s > max_i |A_i|_1/2 (ignoring floating error).
-    v := apply(x, a -> a/tStar);
-    B := 1 + (max apply(entries A, r -> sum(r, abs))) // 2;
-    scales := join(toList(1 .. min(B, 20)), {B, 2*B, 4*B});
-    for s in scales do (
-        w := apply(v, a -> round(s*a));
-        if all(flatten entries(A * transpose matrix{w}), a -> a < 0) then (
-            g := abs gcd w;  -- abs: gcd {-3} is -3 in Macaulay2
-            if debugLevel > 0 then
-                << "-- coneInteriorLatticePoint: scale " << s << " (bound " << B << ")" << endl;
-            return apply(w, a -> a // g)
-            )
-        );
-    null)
+-- The engine functions for cone LPs are only in newer versions of
+-- Macaulay2; without them, these functions give an error (and their tests
+-- are skipped).
+coreFunction := s -> if Core#"private dictionary"#?s then value Core#"private dictionary"#s else null
+rawConeLP := coreFunction "rawConeLP"
+rawConeLPAddRows := coreFunction "rawConeLPAddRows"
+rawConeLPDeleteRows := coreFunction "rawConeLPDeleteRows"
+rawConeLPRowIds := coreFunction "rawConeLPRowIds"
+rawConeLPRows := coreFunction "rawConeLPRows"
+rawConeLPResult := coreFunction "rawConeLPResult"
+rawConeLatticeInteriorPoint := coreFunction "rawConeLatticeInteriorPoint"
+needConeLP := fn -> if rawConeLP === null then
+    error(fn | ": this version of Macaulay2 does not have the engine cone LP (rawConeLP), needed here")
 
+-- integerRows(A, fn): A over ZZ, or each row of A (over QQ) multiplied by a
+-- positive integer that clears its denominators; this does not change the
+-- cone {x : A x > 0}, or {x : A x < 0}.
+integerRows := (A, fn) -> (
+    R := ring A;
+    if R === ZZ then A
+    else if R === QQ then matrix(ZZ, apply(entries A, r -> (
+                d := lcm apply(r, a -> denominator a);
+                apply(r, a -> lift(d*a, ZZ)))))
+    else error(fn | ": expected a matrix over ZZ or QQ"))
+
+-- cilpExactCertificate(A, y): A an m x n matrix over ZZ, y a list of m real
+-- numbers, y >= 0, y^T A ~ 0 (the LP's duals).  Returns z in ZZ^m, z >= 0,
+-- z != 0, z^T A == 0 exactly, with gcd(z) = 1; or null.
 cilpExactCertificate := (A, y) -> (
-    -- A: m x n matrix over ZZ, y: list of RR, y >= 0, y^T A ~ 0.
-    -- Returns z in ZZ^m, z >= 0, z != 0, z^T A == 0 exactly, or null.
     m := numRows A;
     isCert := z -> z =!= null and all(z, a -> a >= 0) and any(z, a -> a > 0)
                   and matrix{z} * A == 0;
@@ -203,34 +204,86 @@ cilpExactCertificate := (A, y) -> (
         );
     null)
 
+-- ConeLPComputation: keys RawComputation (the engine's cone LP) and
+-- NumberOfVariables.
+protect RawComputation
+protect NumberOfVariables
+ConeLPComputation = new Type of MutableHashTable
+ConeLPComputation.synonym = "cone LP computation"
+raw ConeLPComputation := C -> C.RawComputation
+net ConeLPComputation := C -> net raw C
+toString ConeLPComputation := C -> toString raw C
+
+coneLP = method()
+coneLP ZZ := ConeLPComputation => n -> (
+    needConeLP "coneLP";
+    if n < 0 then error "coneLP: expected a nonnegative number of variables";
+    new ConeLPComputation from {
+        symbol RawComputation => rawConeLP n,
+        symbol NumberOfVariables => n})
+coneLP Matrix := ConeLPComputation => Z -> (
+    C := coneLP numColumns Z;
+    addRows(C, Z);
+    C)
+
+addRows = method()
+addRows(ConeLPComputation, Matrix) := List => (C, Z) -> (
+    if numColumns Z != C.NumberOfVariables then
+        error("addRows: expected a matrix with ", C.NumberOfVariables, " columns");
+    rawConeLPAddRows(raw C, raw integerRows(Z, "addRows")))
+
+deleteRows = method()
+deleteRows(ConeLPComputation, List) := (C, ids) -> (
+    if not all(ids, i -> instance(i, ZZ)) then error "deleteRows: expected a list of row ids";
+    rawConeLPDeleteRows(raw C, ids);)
+
+rowIds = method()
+rowIds ConeLPComputation := List => C -> rawConeLPRowIds raw C
+
+matrix ConeLPComputation := Matrix => opts -> C -> map(ZZ, rawConeLPRows raw C)
+
+-- interiorPoint is a method function of Polyhedra (on Polyhedron).
+interiorPoint ConeLPComputation := List => C -> (
+    rawStartComputation raw C;
+    r := rawConeLPResult raw C;
+    if r#0 == 0 then {true, r#2}
+    else if r#0 == 1 then (
+        ids := rowIds C;
+        z := cilpExactCertificate(matrix C, r#4);
+        if z === null then {null, r}
+        else {false, hashTable for i from 0 to #z-1 list if z#i > 0 then ids#i => z#i else continue})
+    else {null, r})
+
+-- coneInteriorLatticePoint A
+--   A: m x n matrix over ZZ (or QQ); each ROW is an inequality A_i x <= 0
+--     of the cone C = {x in RR^n | A x <= 0}.
+--   Decides whether C is strictly feasible, i.e. whether there is x with
+--   A x < 0 in every row (equivalently: C is full dimensional and A has no
+--   zero row).  "Interior" here always means this: it depends on A, not just
+--   on the set C.  E.g. for n = 0 and m > 0 the answer is false, although
+--   C = RR^0 is open in RR^0.
+--   Uses the engine (rawConeLatticeInteriorPoint, an LP via glpk, the
+--   interior answer made exact there), and cilpExactCertificate.
+--   Returns one of
+--     {true,  v}  v in ZZ^n (a list), A v < 0 in every row.  If m > 0, then
+--                 gcd(v) = 1; if m = 0, then v = 0 (and v = {} if n = 0).
+--     {false, y}  y in ZZ^m (a list), y >= 0, y != 0, y^T A = 0 (Gordan
+--                 certificate: no x has A x < 0).
+--     {null,  r}  the LP's floating answer could not be made exact;
+--                 r is (status, t, w, x, y) from rawConeLatticeInteriorPoint.
+--   Only {true,_} and {false,_} are certified; {null,_} is a numerical failure.
+-- For heft vectors: if degs are the degrees (a list of lists), then
+--   coneInteriorLatticePoint matrix degs = {true, v} means -v is a heft vector.
 coneInteriorLatticePoint = method()
 coneInteriorLatticePoint Matrix := List => A -> (
-    R := ring A;
-    if R === QQ then (
-        -- scale each row by a positive integer; this does not change the cone.
-        A = matrix apply(entries A, r -> (
-                d := lcm apply(r, a -> denominator a);
-                apply(r, a -> lift(d*a, ZZ))))
-        )
-    else if R =!= ZZ then error "coneInteriorLatticePoint: expected a matrix over ZZ or QQ";
-    m := numRows A;
-    n := numColumns A;
-    -- edge cases: (glpk aborts M2 on a 0-row problem)
-    if m == 0 then return {true, toList(n : 0)};
-    if n == 0 then return {false, {1} | toList(m-1 : 0)};
-    resp := flatten entries map(RR, rawConeInteriorPoint raw A);
-    tStar := resp#1;
-    vec := drop(resp, 2);
-    result := if resp#0 == 1 then (
-        v := cilpExactInterior(A, vec, tStar);
-        if v =!= null then {true, v}
-        )
-    else (
-        y := cilpExactCertificate(A, vec);
-        if y =!= null then {false, y}
-        );
-    if result === null then {null, resp} else result
-    )
+    needConeLP "coneInteriorLatticePoint";
+    A = integerRows(A, "coneInteriorLatticePoint");
+    r := rawConeLatticeInteriorPoint raw(-A);
+    if r#0 == 0 then {true, r#2}
+    else if r#0 == 1 then (
+        y := cilpExactCertificate(A, r#4);
+        if y === null then {null, r} else {false, y})
+    else {null, r})
 
 -- coneInteriorLatticePoints(A, rowLists): coneInteriorLatticePoint(A^S) for
 -- each list S of row numbers in rowLists (a List of the answers).  The
@@ -1405,7 +1458,7 @@ galeDual Triangulation := Matrix => T -> galeDual matrix T
 -- ker A, as for galeDual; otherwise each row is scaled by a positive
 -- integer, which does not change the cone).
 -- (A, tri) is regular iff this cone has nonempty interior, which can be
--- tested with rawConeInteriorPoint(raw -M).
+-- tested with interiorPoint coneLP M.
 
 -- qCoordinates(M, Q, B): a matrix L over QQ with Q * L = 1, so z' = z * L
 -- for z = z' * Q in the row space of Q (any such L gives the same z').  B is a
@@ -2132,6 +2185,12 @@ doc ///
           TO (secondaryFan, Triangulation),
           TO (secondaryCone, Triangulation),
           TO (wallCircuits, Triangulation)
+          }@
+    Text
+      @SUBSECTION "Linear programs for cones"@
+    Text
+      @UL {
+          TO ConeLPComputation
           }@
     Text
       @SUBSECTION "Volumes and GKZ vectors"@
@@ -3255,6 +3314,96 @@ doc ///
 
 doc ///
   Key
+    ConeLPComputation
+    coneLP
+    (coneLP, ZZ)
+    (coneLP, Matrix)
+    addRows
+    (addRows, ConeLPComputation, Matrix)
+    deleteRows
+    (deleteRows, ConeLPComputation, List)
+    rowIds
+    (rowIds, ConeLPComputation)
+    (matrix, ConeLPComputation)
+    (interiorPoint, ConeLPComputation)
+  Headline
+    a linear program for the interior of a cone, whose inequalities can change
+  Usage
+    C = coneLP n
+    C = coneLP Z
+    ids = addRows(C, Z)
+    deleteRows(C, ids)
+    interiorPoint C
+  Inputs
+    n:ZZ
+      the number of variables
+    Z:Matrix
+      over $\ZZ$ or $\QQ$, with $n$ columns, whose rows $z$ are added as
+      the inequalities $z \cdot x > 0$
+    ids:List
+      of row ids, as returned by {\tt addRows}
+  Outputs
+    C:ConeLPComputation
+      holding the rows; {\tt coneLP Z} has the rows of $Z$
+    ids:List
+      {\tt addRows} returns the ids of the new rows
+    :List
+      {\tt interiorPoint C} returns {\tt \{true, w\}}, {\tt \{false, y\}}
+      or {\tt \{null, r\}}, see below
+  Description
+    Text
+      A cone LP decides whether the open cone
+      $\{x \in \RR^n : z \cdot x > 0$ for every row $z\}$ is nonempty.  Rows
+      can be added and deleted, and each call to {\tt interiorPoint} starts
+      from the solution of the previous one.  This is much faster than
+      solving from scratch when only a few rows change, as along a walk
+      through flips, or in a depth first search that adds and removes
+      blocks of rows.
+    Text
+      {\tt interiorPoint C} returns
+    Text
+      @UL {
+          {TT "{true, w}", ": the cone is nonempty; ", TT "w", " is a list of
+              integers with ", TEX "$z \\cdot w > 0$", " for every row ",
+              TEX "$z$", " (checked exactly), and gcd 1 (", TT "w = 0",
+              " if there are no rows)"},
+          {TT "{false, y}", ": the cone is empty; ", TT "y", " is a hash
+              table from row ids to positive integers, with ",
+              TEX "$\\sum y_i z_i = 0$", " exactly (a certificate, by
+              Gordan's theorem)"},
+          {TT "{null, r}", ": the linear program's floating point answer
+              could not be made exact (this should be rare); ", TT "r",
+              " is the engine's answer"}
+          }@
+    Text
+      Each row has an id, which does not change while the row is there, and
+      is not used again after it is deleted.  {\tt rowIds C} gives the ids
+      of the current rows, in the order of the rows of {\tt matrix C}.
+    Example
+      C = coneLP 2
+      ids = addRows(C, matrix {{1,0}, {0,1}, {1,1}})
+      interiorPoint C
+      deleteRows(C, {ids#1})
+      addRows(C, matrix {{-1,0}})
+      interiorPoint C
+      rowIds C
+      matrix C
+    Text
+      The linear program maximizes $t$ subject to $z \cdot x - t \ge 0$ for
+      every row and $-1 \le x_i \le 1$, in floating point (with GLPK).  When
+      $t > 0$, a multiple of $x/t$ is rounded to an integer vector, which
+      the engine checks exactly.  When $t = 0$, the certificate is computed
+      exactly from the rows on which the dual solution is positive.
+  Caveat
+    This needs a version of Macaulay2 whose engine has the function
+    {\tt rawConeLP}.
+  SeeAlso
+    (secondaryCone, Triangulation)
+    (isRegularTriangulation, Triangulation)
+///
+
+doc ///
+  Key
     regularStarFan
     (regularStarFan, Matrix, List)
     (regularStarFan, Matrix, Matrix)
@@ -3930,8 +4079,9 @@ doc ///
       by a positive integer, which does not change the cone.
     Text
       The triangulation is regular iff this cone has nonempty interior in
-      $\mathbb{R}^{N-d}$, which can be tested with the engine LP
-      {\tt rawConeInteriorPoint} (see @TO isRegularTriangulation@).
+      $\mathbb{R}^{N-d}$, which can be tested with
+      {\tt interiorPoint coneLP secondaryCone T} (see @TO coneLP@ and
+      @TO isRegularTriangulation@).
     Text
       To recover a weight vector $w \in \mathbb{R}^N$ from an interior
       point $t$ of the reduced cone, lift via any $w$ with $Q w = t$
@@ -6897,6 +7047,81 @@ TEST ///
   topcomRegularTriangulation
 *-  
 ///
+TEST /// -- cone LPs: examples, errors, and random add/delete sequences
+debug Triangulations -- for coneInteriorLatticePoint (outside the block: there it has no effect)
+-- skipped if the engine does not have rawConeLP
+if Core#"private dictionary"#?"rawConeLP" then (
+  -- checks an answer of interiorPoint C, exactly, against the rows of C
+  checkAnswer = (C, a) -> (
+      A := matrix C;
+      assert(a#0 =!= null);
+      if a#0 then (
+          assert(#a#1 == numColumns A);
+          if numRows A > 0 then
+              assert all(flatten entries(A * transpose matrix {a#1}), x -> x > 0))
+      else (
+          y := a#1;
+          assert(#y > 0 and all(values y, c -> c > 0));
+          ids := rowIds C;
+          assert(sum(#ids, i -> (y#(ids#i) ?? 0) * A^{i}) == 0)));
+  -- examples
+  C = coneLP 2;
+  assert(toString C == "ConeLPComputation(2 variables, 0 rows)");
+  assert(interiorPoint C == {true, {0,0}});
+  assert(addRows(C, matrix {{1,0},{0,1},{1,1}}) == {0,1,2});
+  assert(interiorPoint C == {true, {1,1}});
+  deleteRows(C, {1});
+  assert(addRows(C, matrix {{-1,0}}) == {3});
+  assert(interiorPoint C === {false, hashTable {0 => 1, 3 => 1}});
+  assert(rowIds C == {0,2,3});
+  assert(matrix C == matrix {{1,0},{1,1},{-1,0}});
+  -- rows over QQ are scaled
+  C = coneLP matrix {{1/2, -1/3}, {-1/5, 1/7}};
+  assert(matrix C == matrix {{3,-2},{-7,5}});
+  checkAnswer(C, interiorPoint C);
+  -- n = 0
+  C = coneLP 0;
+  assert(interiorPoint C == {true, {}});
+  addRows(C, map(ZZ^2, ZZ^0, 0));
+  assert(interiorPoint C === {false, hashTable {0 => 1}});
+  -- errors
+  C = coneLP 2;
+  assert(try (coneLP(-1); false) else true);
+  assert(try (addRows(C, matrix {{1,2,3}}); false) else true);
+  assert(try (addRows(C, matrix {{1.5, 2}}); false) else true);
+  ids = addRows(C, matrix {{1,0},{0,1}});
+  assert(try (deleteRows(C, {17}); false) else true);
+  assert(try (deleteRows(C, {ids#0, ids#0}); false) else true);
+  assert(rowIds C == ids);
+  -- coneInteriorLatticePoint (A x < 0): its edge cases
+  assert(coneInteriorLatticePoint map(ZZ^0, ZZ^3, 0) == {true, {0,0,0}});
+  assert(coneInteriorLatticePoint map(ZZ^2, ZZ^0, 0) == {false, {1,0}});
+  assert(coneInteriorLatticePoint matrix {{1,0},{-1,0},{0,1}} == {false, {1,1,0}});
+  -- random add/delete sequences: each answer is checked exactly, and
+  -- agrees with coneInteriorLatticePoint on the same rows
+  setRandomSeed 3;
+  randomRow = (n, h) -> (
+      z := apply(n, j -> random(-4, 4));
+      if sum(n, j -> z#j * h#j) < 0 and random 1.0 < 0.7 then - z else z);
+  counts = new MutableHashTable from {true => 0, false => 0};
+  for s from 1 to 8 do (
+      n := random(2, 6);
+      h := apply(n, j -> random(-3, 3));
+      C := coneLP n;
+      for iter from 1 to 25 do (
+          ids := rowIds C;
+          if #ids < n or random 3 > 0 then
+              addRows(C, matrix apply(random(1, 3), i -> randomRow(n, h)))
+          else
+              deleteRows(C, take(shuffle ids, random(1, min(3, #ids))));
+          a := interiorPoint C;
+          checkAnswer(C, a);
+          assert(a#0 === (coneInteriorLatticePoint(- matrix C))#0);
+          counts#(a#0) = counts#(a#0) + 1));
+  assert(counts#true > 20 and counts#false > 20);
+)
+///
+
 TEST /// -- regularTriangulation, regularSimplicialFan, regularStarFan (from heights, by the engine)
 -- skipped if the engine does not have rawRegularTriangulation
 if Core#"private dictionary"#?"rawRegularTriangulation" then (

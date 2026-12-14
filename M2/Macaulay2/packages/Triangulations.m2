@@ -319,8 +319,9 @@ triangulation(Matrix, List) := Triangulation => opts -> (A, tri) -> (
 -- newTriangulation(M, vecs, tri): a Triangulation of the vector configuration M
 -- (vecs = transpose entries M), sharing M and vecs with other triangulations of
 -- the same configuration (e.g. all those found by one search).  For internal
--- use: only the simplex sizes are checked (topcom output has been invalid; see
--- topcomPlacing).  The simplices are sorted, and so is the list of them.
+-- use: only the simplex sizes are checked (topcom output has been invalid:
+-- its fine triangulation, points2finetriang, on a cube with the center of a
+-- face).  The simplices are sorted, and so is the list of them.
 newTriangulation = method()
 newTriangulation(Matrix, List, List) := Triangulation => (M, vecs, tri) ->
     newTriangulationSorted(M, vecs, sort(tri/sort))
@@ -763,23 +764,19 @@ pullColumns = (M, tri, vs) -> (
     keys current
     )
 
--- topcomPlacing(A, h): topcom's placing triangulation of the columns of A
--- (points if h, vectors if not).  It is regular, but need not be fine.  We use
--- it instead of topcom's fine triangulation (points2finetriang), which returns
--- invalid output on some point sets (e.g. a cube with the center of a face).
-topcomPlacing = (A, h) -> (
-    (outfile, errfile) := callTopcom("points2placingtriang", {topcomPoints(A, Homogenize => h)});
-    value get outfile
-    )
-
 -- oneTriangulation A: one regular triangulation of the point set
 -- (Homogenize => true) or vector configuration (Homogenize => false) given by
 -- the columns of A; fine if Fine => true; null if there is none.
---   1. A regular triangulation of one column per ray (R = rayRepresentatives):
---      pointed (always, for a point set): topcom's placing triangulation;
---      totally cyclic (0 in the interior of the convex hull): the cones over the
---        boundary simplices of topcom's placing triangulation of the convex
---        hull, as a point set (a regular fan);
+--   1. A regular triangulation of one column per ray (R = rayRepresentatives),
+--      computed by the engine (regularCells) from heights:
+--      pointed (always, for a point set): u . v > 0 for all columns v, for some
+--        u; the heights |v|^2 / (u . v) are |p|^2 on the points p = v / (u . v)
+--        of the hyperplane u . x = 1, a strictly convex function there, so
+--        every column of R is used;
+--      totally cyclic (0 in the interior of the convex hull): the star fan
+--        given by the heights |v|^2 (as regularStarFan(A, delaunayWeights A));
+--        it uses every column on the boundary of the convex hull.  This case
+--        is recognized by that fan being complete;
 --      otherwise: the first regular one from triangulations (slow; TODO).
 --   2. If Fine => true: pull each unused column (this keeps regularity).
 -- The result is always regular.
@@ -794,22 +791,31 @@ oneTriangulation Matrix := Triangulation => opts -> A -> (
     R := rayRepresentatives M;
     MR := M_R;
     -- tri0: a regular triangulation of the columns of MR, as indices into R
-    tri0 := if (coneInteriorLatticePoint(-(transpose MR)))#0 === true then (
-                -- pointed
-                if #R == numRows M then {toList(0 .. #R - 1)}
-                else topcomPlacing(MR, false))
-            else if (coneInteriorLatticePoint(-(transpose galeDual MR)))#0 === true then (
-                -- totally cyclic: cones over the boundary of a regular
-                -- triangulation of the convex hull of the columns
-                polyTri := topcomPlacing(MR, true);
-                counts := new MutableHashTable;
-                for s in polyTri do for i from 0 to #s - 1 do (
-                    f := drop(s, {i, i});
-                    counts#f = (if counts#?f then counts#f else 0) + 1);
-                for f in keys counts list if counts#f == 1 then f else continue)
-            else max first triangulations(MR, Homogenize => false, Fine => false, RegularOnly => true);
+    tri0 := oneRegularTriangulationCells(MR, opts.Homogenize);
     T := triangulation(A, apply(tri0, s -> sort R_s), Homogenize => opts.Homogenize);
     if opts.Fine then makeFine T else T
+    )
+
+-- oneRegularTriangulationCells(M, isPointSet): the cells of a regular
+-- triangulation of the vector configuration M (columns spanning, nonzero, on
+-- distinct rays), as in step 1 of oneTriangulation.  isPointSet: the last row
+-- of M is all 1's (then u = the last coordinate, without an LP).
+oneRegularTriangulationCells = method()
+oneRegularTriangulationCells(Matrix, Boolean) := List => (M, isPointSet) -> (
+    n := numColumns M;
+    u := if isPointSet then append(toList(numRows M - 1 : 0), 1) else (
+        p := coneInteriorLatticePoint(-(transpose M));
+        if p#0 === true then p#1 else null);
+    if u =!= null then (
+        -- pointed
+        cols := entries transpose M;
+        h := apply(cols, v -> (sum(v, x -> x^2)) / (sum(u, v, (a, b) -> a * b)));
+        return regularCells(M, matrix {h}, 0));
+    -- totally cyclic, if the star fan of the heights (1; |v|^2) is complete
+    levels := matrix {toList(n : 1)} || delaunayWeights M;
+    cells := regularCells(M, levels, 0);
+    if cells =!= null and isCompleteFan cells then return cells;
+    max first triangulations(M, Homogenize => false, Fine => false, RegularOnly => true)
     )
 
 -- simplicialFans A, oneSimplicialFan A: the (fine, regular, by default)
@@ -894,10 +900,12 @@ oneStarFan Matrix := Triangulation => opts -> A -> (
     if opts.Fine and not isFine F then null else F
     )
 
+-- delaunayWeights A: the 1 x n matrix of the squared lengths |v|^2 of the
+-- columns v of A (from the entries: 60 times faster than a matrix product per
+-- column, for 400 columns).
 delaunayWeights = method()
-delaunayWeights Matrix := (A) -> (
-    matrix{for i from 0 to numcols A - 1 list ((transpose A_{i}) * A_{i})_(0,0)}
-    )
+delaunayWeights Matrix := Matrix => A ->
+    matrix(ring A, {apply(entries transpose A, c -> sum(c, x -> x^2))})
 
 -- delaunaySubdivision A: the Delaunay subdivision of the points A: the regular
 -- subdivision given by the heights |v|^2 (see regularSubdivisionCells).
@@ -1938,8 +1946,8 @@ regularFineFanTriangulation Matrix := Triangulation => A -> (
     )
 
 regularFineTriangulation = method(Options => {Homogenize => true})
--- regularFineTriangulation A: oneTriangulation (topcom's placing
--- triangulation, made fine by stellar subdivisions).  We do not use topcom's
+-- regularFineTriangulation A: oneTriangulation A (fine, from heights, by the
+-- engine; see oneTriangulation).  We do not use topcom's
 -- fine triangulation (topcomRegularFineTriangulation): it is wrong on some
 -- point sets, and on non-acyclic vector configurations.
 regularFineTriangulation Matrix := Triangulation => opts -> (A) ->
@@ -2872,15 +2880,18 @@ doc ///
   Description
     Text
       The answer is computed without enumerating triangulations.  First a
-      regular triangulation is found: for a point set, or a pointed vector
-      configuration, topcom's placing triangulation; for a totally cyclic
+      regular triangulation is found from heights (see
+      @TO "Triangulations :: regularTriangulation(Matrix,List)"@): for a point
+      set, the heights $|p|^2$ (@TO delaunayWeights@), which give a fine
+      triangulation; for a pointed vector configuration, the same after
+      scaling the vectors to lie on a hyperplane; for a totally cyclic
       vector configuration (the origin in the interior of the convex hull),
-      the cones over the boundary simplices of a placing triangulation of
-      the convex hull of the columns.  Then, if {\tt Fine => true} (the
-      default), each
-      unused column $v$ is added by a stellar subdivision: each cone
-      containing $v$ is replaced by the cones over $v$ and its facets not
-      containing $v$.  This keeps the triangulation regular.
+      the star fan given by the heights $|v|^2$ (see @TO regularStarFan@),
+      which uses every column on the boundary of the convex hull.  Then, if
+      {\tt Fine => true} (the default), each unused column $v$ is added by a
+      stellar subdivision: each cone containing $v$ is replaced by the cones
+      over $v$ and its facets not containing $v$.  This keeps the
+      triangulation regular.
     Text
       If the columns span, a triangulation exists, and a fine one exists
       unless a column is zero or two columns are positive multiples of each
@@ -3661,14 +3672,15 @@ doc ///
       A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
       T = oneTriangulation A
       cs = flipCandidates T
-      T' = bistellarFlip(T, cs#0)
-      max T'
-      isWellDefined T'
     Text
       Many candidate circuits returned by @TO flipCandidates@ are not
       flippable in any given $T$; those return @TO null@.
     Example
       for c in cs list bistellarFlip(T, c)
+      c = first select(cs, c -> bistellarFlip(T, c) =!= null)
+      T' = bistellarFlip(T, c)
+      max T'
+      isWellDefined T'
   SeeAlso
     flipCandidates
     wallCircuits
@@ -6927,6 +6939,28 @@ if Core#"private dictionary"#?"rawRegularTriangulation" then (
     C := transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}};
     for F in starFans C do
         assert(regularStarFan(C, regularTriangulationWeights F) == F);
+    )
+///
+
+TEST /// -- oneTriangulation, oneSimplicialFan: each case of the first step (heights, by the engine)
+if Core#"private dictionary"#?"rawRegularTriangulation" then (
+    -- good T: a fine regular triangulation
+    good := T -> T =!= null and isWellDefined T and isFine T and isRegularTriangulation T;
+    -- a point set, with a point inside and one on an edge
+    assert good oneTriangulation transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,1},{1,0}};
+    -- a pointed vector configuration, not on a hyperplane
+    assert good oneSimplicialFan transpose matrix {{1,0,0},{0,1,0},{0,0,1},{1,1,1},{2,1,1},{1,3,2}};
+    -- totally cyclic, with a column inside the convex hull (added by makeFine)
+    assert good oneSimplicialFan transpose matrix {{3,0},{0,3},{-3,-3},{1,1}};
+    -- the cube with the center of a face
+    assert good oneSimplicialFan transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}};
+    -- a cone containing a line, but not everything
+    assert good oneSimplicialFan transpose matrix {{1,0},{-1,0},{0,1},{1,1}};
+    -- two columns on the same ray: no fine one
+    D := transpose matrix {{1,0},{0,1},{2,0},{-1,-1}};
+    assert(oneSimplicialFan D === null);
+    T := oneSimplicialFan(D, Fine => false);
+    assert(isWellDefined T and isRegularTriangulation T);
     )
 ///
 

@@ -188,9 +188,13 @@ cilpExactCertificate := (A, y) -> (
         h := hashTable apply(#S, i -> S#i => zS#i);
         apply(m, i -> if h#?i then h#i else 0));
     -- (a) the kernel of A_S^T is usually 1-dimensional (y is an LP vertex).
-    K := syz transpose A^S;
+    -- nullSpace over QQ (FLINT): syz over ZZ (a Groebner basis) can take
+    -- minutes for a few hundred rows (e.g. 360 x 406).
+    K := nullSpace mutableMatrix(transpose A^S ** QQ);
     if numColumns K == 1 then (
-        k := flatten entries K;
+        kq := flatten entries matrix K;
+        dk := lcm apply(kq, denominator);
+        k := apply(kq, a -> lift(dk * a, ZZ));
         if all(k, a -> a < 0) then k = - k;
         z := expand k;
         if isCert z then (g := abs gcd z; return apply(z, a -> a // g))
@@ -1492,6 +1496,64 @@ updatedWallTable(Matrix, Sequence) := MutableHashTable => (M, change) -> (
         wallTableAdd(W, M, sort append(sigma, v), v));
     W#"insertion" = ins;
     W)
+
+-- Regularity tests along a walk: regularityTracker M is a MutableHashTable
+--   "matrix" => M, the configuration (the columns)
+--   "lp"     => a ConeLPComputation on numcols M variables (heights)
+--   "rows"   => a MutableHashTable  key => row id: the wall circuits loaded in
+--               the LP (key {inTri, notInTri}, as in wallTable)
+--   "keys"   => a MutableHashTable  row id => key (the inverse)
+--   "tests"  => the number of trackedRegularity calls that solved the LP
+-- trackedRegularity(R, T) tests whether the triangulation T of the columns of
+-- M is regular: T is regular iff some height vector w has z . w > 0 for every
+-- wall circuit z of T (wallTable T).  The LP is changed from the walls of the
+-- triangulation tested before to those of T (rows deleted and added), and
+-- solved warm started.  Consecutive triangulations along a flip walk share
+-- most of their walls, so this is much faster than a fresh LP each time.
+-- The heights are on all columns (not wallMatrixN's coordinates, which depend
+-- on a simplex of T): the rows do not depend on T.  Returns
+--   {true, w}  w (a List, one integer per column) induces T;
+--   {false, y} y a HashTable  key => positive integer, with
+--              sum y_key z_key = 0: T is not regular;
+--   or, if the LP gives no certified answer (a numerical failure), with a
+--   warning, the answer of topcom: {true, null} or {false, null}.
+-- The answer is cached in T (T.cache#"trackedRegularity").  Not exported.
+regularityTracker = method()
+regularityTracker Matrix := MutableHashTable => M -> (
+    new MutableHashTable from {
+        "matrix" => M,
+        "lp" => coneLP numcols M,
+        "rows" => new MutableHashTable,
+        "keys" => new MutableHashTable,
+        "tests" => 0})
+
+trackedRegularity = method()
+trackedRegularity(MutableHashTable, Triangulation) := List => (R, T) -> (
+    if T.cache#?"trackedRegularity" then return T.cache#"trackedRegularity";
+    M := R#"matrix";
+    if matrix T =!= M and matrix T != M then
+        error "trackedRegularity: the triangulation is not of the tracker's configuration";
+    C := R#"lp";
+    rows := R#"rows";
+    W := wallTable T;
+    -- the walls of the triangulation loaded before, but not of T: delete
+    dropped := select(keys rows, k -> not W#?k);
+    if #dropped > 0 then (
+        deleteRows(C, apply(dropped, k -> rows#k));
+        scan(dropped, k -> (remove(R#"keys", rows#k); remove(rows, k))));
+    -- the walls of T not loaded: add
+    added := select(wallTableKeys W, k -> not rows#?k);
+    if #added > 0 then (
+        ids := addRows(C, matrix apply(added, k -> W#k#1));
+        scan(#added, i -> (rows#(added#i) = ids#i; R#"keys"#(ids#i) = added#i)));
+    R#"tests" = R#"tests" + 1;
+    r := interiorPoint C;
+    T.cache#"trackedRegularity" = (
+        if r#0 === true then r
+        else if r#0 === false then {false, hashTable apply(pairs r#1, (i, c) -> R#"keys"#i => c)}
+        else (
+            printerr "warning: regularity: the linear program gave no certified answer; using topcom instead";
+            {topcomIsRegularTriangulation T, null})))
 
 -- wallRows(M, tris): the wall inequalities of many triangulations tris (lists
 -- of sorted simplices) of the columns of M, sharing one table of rows.
@@ -7205,6 +7267,61 @@ if Core#"private dictionary"#?"rawRegularTriangulation" then (
   walk(oneSimplicialFan(C, Fine => false), 40, false);
   -- both the incremental update and the computation from scratch were used
   assert(counts#true > 100 and counts#false > 10);
+)
+///
+
+TEST /// -- regularityTracker: the live LP along flip walks agrees with isRegularTriangulation
+debug Triangulations -- for regularityTracker etc. (outside the block: there it has no effect)
+-- skipped if the engine does not have rawConeLP and rawRegularTriangulation
+if Core#"private dictionary"#?"rawConeLP" and Core#"private dictionary"#?"rawRegularTriangulation" then (
+  counts = new MutableHashTable from {true => 0, false => 0};
+  -- checkOne(R, T, A): trackedRegularity(R, T), checked exactly, and against
+  -- isRegularTriangulation; A: the point set (to check the witness), or null
+  checkOne = (R, T, A) -> (
+      r := trackedRegularity(R, T);
+      assert(r#0 === isRegularTriangulation T);
+      W := wallTable T;
+      if r#0 then (
+          w := r#1;
+          assert all(wallCircuits T, c -> sum(#w, i -> c#2#i * w#i) > 0);
+          if A =!= null then assert(max regularTriangulation(A, w) == max T))
+      else (
+          y := r#1;
+          assert all(keys y, k -> W#?k and y#k > 0);
+          assert all(numcols matrix T, j -> sum(keys y, k -> y#k * W#k#1#j) == 0));
+      counts#(r#0) = counts#(r#0) + 1);
+  -- a random flip walk from T0 (through non-regular triangulations too)
+  walk = (T0, steps, fine, A) -> (
+      R := regularityTracker matrix T0;
+      T := T0;
+      checkOne(R, T, A);
+      for i from 1 to steps do (
+          cs := flipCircuits(T, fine);
+          if #cs == 0 then break;
+          T1 := flipTriangulation(T, simplicesContaining max T, cs#(random(#cs)));
+          if T1 === null then continue;
+          checkOne(R, T1, A);
+          T = T1));
+  -- all the triangulations Ts, in a random order (jumps), with one tracker
+  jumps = (Ts, A) -> (
+      R := regularityTracker matrix first Ts;
+      scan(shuffle Ts, T -> (remove(T.cache, "trackedRegularity"); checkOne(R, T, A))));
+  setRandomSeed 7;
+  -- two nested triangles: the smallest point set with non-regular triangulations
+  A = matrix{{0,4,0,1,2,1},{0,0,4,1,1,2}};
+  walk(oneTriangulation A, 100, true, A);
+  walk(oneTriangulation(A, Fine => false), 100, false, A);  -- with unused columns
+  jumps(triangulations(A, Fine => false, Limit => 100, RegularOnly => false), A);
+  A = matrix{{0,12,0,3,6,3,4,5,4},{0,0,12,3,3,6,4,4,5}};
+  walk(oneTriangulation A, 100, true, A);
+  -- over QQ
+  Aq = (1/3) * promote(matrix{{0,4,0,1,2,1},{0,0,4,1,1,2}}, QQ);
+  jumps(triangulations(Aq, Limit => 100, RegularOnly => false), Aq);
+  -- simplicial fans of a vector configuration
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0},{0,1,0},{1,1,0},{0,0,1},{-1,0,1}};
+  walk(oneSimplicialFan C, 100, true, null);
+  walk(oneSimplicialFan(C, Fine => false), 100, false, null);
+  assert(counts#true > 300 and counts#false > 30);
 )
 ///
 

@@ -388,8 +388,34 @@ newTriangulation(Matrix, List, List) := Triangulation => (M, vecs, tri) ->
 -- a flip changes only a few simplices, and inserting them into the sorted list
 -- (insertSorted) is cheaper than sorting it again (for 20000 simplices, 1.7 ms
 -- against 6.5 ms for sort(..., Stable => true) and 55 ms for sort).
+-- The simplices are shared (shareCells).
 newTriangulationSorted = method()
-newTriangulationSorted(Matrix, List, List) := Triangulation => (M, vecs, tri) -> (
+newTriangulationSorted(Matrix, List, List) := Triangulation => (M, vecs, tri) ->
+    makeTriangulation(M, vecs, shareCells(M, tri))
+
+-- columnLists A: transpose entries A (the columns, as lists), made once (cached
+-- in A), for the triangulations of A.
+columnLists = A -> A.cache#"columnLists" ??= transpose entries A
+
+-- shareCells(M, cells): the list cells, with each cell replaced by the equal
+-- one already seen on M, if any (kept in M.cache#"cells"), so that the
+-- triangulations of one configuration share their cells.  Many triangulations
+-- of one configuration usually have few distinct cells (StringTorics, h11 = 20:
+-- 41496 star fans, 3.3 million cones, 1477 distinct), and the garbage collector
+-- rescans every live object: keeping the 41496 fans took 68 s with a cell per
+-- cone, 20 s with shared cells.  (Lists are immutable, so sharing is safe.)
+-- At most sharedCellsLimit cells are kept per configuration (beyond that, new
+-- cells are not shared), so that a long walk does not keep every cell it saw.
+sharedCellsLimit = 100000
+shareCells = (M, cells) -> (
+    C := M.cache#"cells" ??= new MutableHashTable;
+    if #C < sharedCellsLimit then apply(cells, c -> C#c ??= c)
+    else apply(cells, c -> C#c ?? c))
+
+-- makeTriangulation(M, vecs, tri): newTriangulationSorted, without sharing the
+-- simplices (flipTriangulation shares only the new ones: the others are
+-- already those of the triangulation flipped).
+makeTriangulation = (M, vecs, tri) -> (
     if not all(tri, t -> #t == numRows M) then
         error "internal error: simplices of the wrong size";
     T := new Triangulation from {
@@ -1066,9 +1092,11 @@ configurationRing(Matrix, String) := Ring => (A, fn) -> (
 regularTriangulation(Matrix, Matrix) := Triangulation => (A, H) -> (
     fn := "regularTriangulation";
     configurationRing(A, fn);
-    M := augment A;
+    -- augment A and its columns are made once for all the calls on A, so that
+    -- the triangulations share them (and their cells, see shareCells)
+    (M, vecs) := A.cache#"augmented" ??= (M1 := augment A; (M1, columnLists M1));
     cells := regularCells(M, heightLevels(H, numColumns A, fn), 0);
-    if cells === null then null else newTriangulationSorted(M, transpose entries M, cells))
+    if cells === null then null else newTriangulationSorted(M, vecs, cells))
 regularTriangulation(Matrix, List) := Triangulation => (A, h) ->
     regularTriangulation(A, heightLevels(h, numColumns A, "regularTriangulation"))
 regularTriangulation Matrix := Triangulation => A ->
@@ -1082,7 +1110,7 @@ regularSimplicialFan(Matrix, Matrix) := Triangulation => (A, H) -> (
     fn := "regularSimplicialFan";
     configurationRing(A, fn);
     cells := regularCells(A, heightLevels(H, numColumns A, fn), 0);
-    if cells === null then null else newTriangulationSorted(A, transpose entries A, cells))
+    if cells === null then null else newTriangulationSorted(A, columnLists A, cells))
 regularSimplicialFan(Matrix, List) := Triangulation => (A, h) ->
     regularSimplicialFan(A, heightLevels(h, numColumns A, "regularSimplicialFan"))
 regularSimplicialFan Matrix := Triangulation => A ->
@@ -1135,7 +1163,7 @@ starFanFromHeights(Matrix, Matrix, String) := Triangulation => (A, H, fn) -> (
     cells := regularCells(A, levels, 0);
     if cells === null or (not checked and not isCompleteFan cells) then
         error(fn | ": expected the origin in the interior of the convex hull of the columns");
-    vecs := A.cache#"starFanColumns" ??= transpose entries A;
+    vecs := A.cache#"starFanColumns" ??= columnLists A;
     newTriangulationSorted(A, vecs, cells))
 
 -- regularStarTriangulation(A, h): the regular star triangulation of the point
@@ -1768,9 +1796,11 @@ flipTriangulation(Triangulation, HashTable, List) := Triangulation => (T, contai
     P := flipParts(max T, containing, affineCircuit);
     if P === null then return null;
     (outgoing, incoming) := P;
-    -- max T is sorted, and removing simplices keeps it sorted
+    incoming = shareCells(matrix T, incoming);
+    -- max T is sorted, and removing simplices keeps it sorted; its simplices
+    -- are (usually) already shared
     kept := select(max T, t -> not outgoing#?t);
-    T1 := newTriangulationSorted(matrix T, vectors T, insertSorted(kept, incoming));
+    T1 := makeTriangulation(matrix T, vectors T, insertSorted(kept, incoming));
     -- store the change, so that flipData T1 can be built from T's flip data
     -- when needed (if both sides have size >= 2, the used columns stay the same)
     if T.cache#?(symbol flipData) and all(affineCircuit, side -> #side >= 2) then (
@@ -7220,7 +7250,47 @@ TEST ///
   (transpose matrix myrays) || matrix {w}
   convexHull oo
   topcomRegularTriangulation
-*-  
+*-
+///
+TEST /// -- shareCells: triangulations of one configuration share their cells
+debug Triangulations -- for shareCells etc. (outside the block: there it has no effect)
+-- skipped if the engine does not have rawRegularTriangulation
+if Core#"private dictionary"#?"rawRegularTriangulation" then (
+  -- each cell of the triangulations Ts is the one stored in M.cache#"cells"
+  shared = (M, Ts) -> all(Ts, T -> all(max T, c -> M.cache#"cells"#c === c));
+  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0},{0,1,0},{1,1,0}};
+  setRandomSeed 1;
+  hs = apply(20, i -> apply(numcols C, j -> random 20));
+  Fs = apply(hs, h -> regularStarFan(C, h));
+  assert shared(C, Fs);
+  -- the cells are those computed without sharing
+  assert all(#hs, i -> max Fs#i == sort apply(regularCells(C, matrix(ZZ, {toList(numcols C : 1), hs#i}), 0), sort));
+  -- regularSimplicialFan, the star triangulations, flips
+  assert shared(C, apply(hs, h -> regularSimplicialFan(C, h)));
+  Ts = apply(Fs, starFanToTriangulationUnchecked);
+  assert shared(matrix first Ts, Ts);
+  F = first Fs;
+  F1s = select(apply(flipCircuits(F, true), c -> flipTriangulation(F, simplicesContaining max F, c)), T -> T =!= null);
+  assert(#F1s > 0 and shared(C, F1s));
+  -- regularTriangulation: one matrix for all the calls on A
+  A = matrix{{0,4,0,1,2,1},{0,0,4,1,1,2}};
+  T1 = regularTriangulation(A, {0,0,0,-1,-1,-1});
+  T2 = regularTriangulation(A, {0,0,0,-3,-1,-2});
+  assert(matrix T1 === matrix T2 and vectors T1 === vectors T2 and shared(matrix T1, {T1, T2}));
+  assert(#max T1 == 7 and #max T2 == 5);
+  -- a flip walk (triangulations with Limit)
+  Ts = triangulations(A, Limit => 10, RegularOnly => false);
+  assert shared(matrix first Ts, Ts);
+  -- beyond sharedCellsLimit cells, new cells are not added
+  B = transpose matrix flatten apply(3, i -> apply(3, j -> {i,j}));
+  T = regularTriangulation(B, {0,0,0,0,-1,0,0,0,0});
+  cells = (matrix T).cache#"cells";
+  n = #cells;
+  for i from n to sharedCellsLimit - 1 do cells#i = i;
+  T' = regularTriangulation(B, {0,-1,0,-1,0,-1,0,-1,0});
+  assert(#cells == sharedCellsLimit and any(max T', c -> not cells#?c));
+  assert all(max T', c -> not cells#?c or cells#c === c);
+)
 ///
 TEST /// -- wallTable: updated incrementally along flips, equal to the table from scratch
 debug Triangulations -- for wallTable etc. (outside the block: there it has no effect)

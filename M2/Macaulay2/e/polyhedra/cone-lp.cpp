@@ -234,12 +234,12 @@ bool allRowsPositive(int m, int n, const int64_t* Z, const int64_t* w)
   for (int i = 0; i < m; i++)
     {
       const int64_t* z = Z + static_cast<size_t>(i) * n;
-      Arith::set(acc, int64_t{0});
+      Arith::set_si(acc, int64_t{0});
       for (int j = 0; j < n; j++)
         {
           if (z[j] == 0 or w[j] == 0) continue;
-          Arith::set(a, z[j]);
-          Arith::set(b, w[j]);
+          Arith::set_si(a, z[j]);
+          Arith::set_si(b, w[j]);
           Arith::addmul(acc, a, b);
         }
       if (Arith::sgn(acc) <= 0) return false;

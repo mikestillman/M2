@@ -80,9 +80,9 @@ class IncrementalComputation
         mScratch(static_cast<size_t>(r) * r),
         mTemps(NUM_TEMPS)
   {
-    for (size_t i = 0; i < V.size(); i++) Arith::set(mV[i], V[i]);
-    for (size_t i = 0; i < H.size(); i++) Arith::set(mH[i], H[i]);
-    Arith::set(mTemps[ONE], int64_t{1});
+    for (size_t i = 0; i < V.size(); i++) Arith::set_si(mV[i], V[i]);
+    for (size_t i = 0; i < H.size(); i++) Arith::set_si(mH[i], H[i]);
+    Arith::set_si(mTemps[ONE], int64_t{1});
   }
 
   std::vector<std::vector<int>> compute()
@@ -134,7 +134,7 @@ class IncrementalComputation
   void det(Value& d, int m)
   {
     if (m == 0)
-      Arith::set(d, int64_t{1});
+      Arith::set_si(d, int64_t{1});
     else
       detail::bareissDet<Arith>(d, mScratch.data(), m, mTemps[TMP], mTemps[ONE]);
   }

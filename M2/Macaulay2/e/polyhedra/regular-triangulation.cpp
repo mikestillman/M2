@@ -43,9 +43,9 @@ class RegularTriangulationComputation
         mScratch(static_cast<size_t>(r) * r),
         mTemps(NUM_TEMPS)
   {
-    for (size_t i = 0; i < V.size(); i++) Arith::set(mV[i], V[i]);
-    for (size_t i = 0; i < H.size(); i++) Arith::set(mH[i], H[i]);
-    Arith::set(mTemps[ONE], int64_t{1});
+    for (size_t i = 0; i < V.size(); i++) Arith::set_si(mV[i], V[i]);
+    for (size_t i = 0; i < H.size(); i++) Arith::set_si(mH[i], H[i]);
+    Arith::set_si(mTemps[ONE], int64_t{1});
   }
 
   std::vector<std::vector<int>> compute()

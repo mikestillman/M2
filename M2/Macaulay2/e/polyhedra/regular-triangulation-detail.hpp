@@ -16,7 +16,7 @@
 //                                     cleared on destruction), movable, not
 //                                     copyable; Buffer(n), operator[](i),
 //                                     data(), size()
-//   set(x, int64_t a)                 x = a
+//   set_si(x, int64_t a)              x = a
 //   set(x, a)                         x = a
 //   neg(x, a)                         x = -a
 //   mul(x, a, b)                      x = a*b
@@ -58,7 +58,7 @@ struct Int128Arithmetic
     std::vector<Value> mData;
   };
 
-  static void set(Value& x, int64_t a) { x = a; }
+  static void set_si(Value& x, int64_t a) { x = a; }
   static void set(Value& x, const Value& a) { x = a; }
   static void neg(Value& x, const Value& a) { x = -a; }
   static void mul(Value& x, const Value& a, const Value& b) { x = a * b; }
@@ -121,7 +121,7 @@ struct FmpzArithmetic
     size_t mSize;
   };
 
-  static void set(Value& x, int64_t a)
+  static void set_si(Value& x, int64_t a)
   {
     if constexpr (sizeof(slong) >= sizeof(int64_t))
       fmpz_set_si(&x, static_cast<slong>(a));
@@ -185,7 +185,7 @@ void bareissDet(typename Arith::Value& det,
           while (i < m and Arith::sgn(a[i * m + k]) == 0) i++;
           if (i == m)
             {
-              Arith::set(det, int64_t{0});
+              Arith::set_si(det, int64_t{0});
               return;
             }
           for (int j = k; j < m; j++) Arith::swap(a[k * m + j], a[i * m + j]);

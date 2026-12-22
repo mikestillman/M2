@@ -59,7 +59,7 @@ class ConeLPComputation : public Computation
       throw exc::engine_error("rawConeLPAddRows: expected a matrix with " +
                               std::to_string(mLP.numVariables()) + " columns");
     std::vector<int64_t> ids =
-        mLP.addRows(Z->n_rows(), M2::polyhedra::toInt64RowMajor(Z, "rawConeLPAddRows"));
+        mLP.addRows(Z->n_rows(), M2::polyhedra::toInt64RowMajor(Z, "the inequalities"));
     set_status(COMP_NOT_STARTED);
     return ids;
   }
@@ -172,7 +172,7 @@ int rawConeLPIsInterior(Computation *C, const Matrix *w)
       if (w->n_rows() != 1 or w->n_cols() != L->lp().numVariables())
         throw exc::engine_error("rawConeLPIsInterior: expected a 1 x " +
                                 std::to_string(L->lp().numVariables()) + " matrix");
-      return L->lp().isInterior(M2::polyhedra::toInt64RowMajor(w, "rawConeLPIsInterior")) ? 1 : 0;
+      return L->lp().isInterior(M2::polyhedra::toInt64RowMajor(w, "the vector")) ? 1 : 0;
   } catch (const exc::engine_error &e)
     {
       ERROR(e.what());

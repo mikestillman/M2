@@ -62,7 +62,7 @@ ring_elem int64ToZZ(int64_t a)
 std::vector<int64_t> toInt64RowMajor(const Matrix* M, const std::string& what)
 {
   if (M->get_ring() != globalZZ)
-    throw exc::engine_error(what + ": expected a matrix over ZZ");
+    throw exc::engine_error(what + " should be a matrix over ZZ");
   const int nrows = M->n_rows();
   const int ncols = M->n_cols();
   std::vector<int64_t> result(static_cast<size_t>(nrows) * ncols);
@@ -74,9 +74,11 @@ std::vector<int64_t> toInt64RowMajor(const Matrix* M, const std::string& what)
     for (int j = 0; j < ncols; j++)
       if (not mpzToInt64(M->elem(i, j).get_mpz(),
                          result[static_cast<size_t>(i) * ncols + j]))
-        throw exc::engine_error(what + ": entry (" + std::to_string(i) + ","
-                                + std::to_string(j)
-                                + ") is too large (at least 2^63 in absolute value)");
+        throw exc::engine_error(
+            "entry "
+            + (nrows == 1 ? std::to_string(j)
+                          : "(" + std::to_string(i) + "," + std::to_string(j) + ")")
+            + " of " + what + " is too large (at least 2^63 in absolute value)");
   return result;
 }
 

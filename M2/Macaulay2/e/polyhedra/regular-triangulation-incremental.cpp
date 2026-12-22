@@ -183,7 +183,8 @@ class IncrementalComputation
       }
     if (static_cast<int>(S.size()) < mR)
       throw exc::engine_error(
-          "regularTriangulation: the vectors do not span ZZ^r (rank < r)");
+          "the configuration has rank less than its number of rows (" +
+          std::to_string(mR) + ")");
     return S;
   }
 

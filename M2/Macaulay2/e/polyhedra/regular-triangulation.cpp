@@ -80,7 +80,8 @@ class RegularTriangulationComputation
       }
     if (not someBasis)
       throw exc::engine_error(
-          "regularTriangulation: the vectors do not span ZZ^r (rank < r)");
+          "the configuration has rank less than its number of rows (" +
+          std::to_string(mR) + ")");
     return cells;
   }
 
@@ -253,9 +254,9 @@ void checkRegularTriangulationInput(int r,
                        == V[static_cast<size_t>(i) * n + j2])
           i++;
         if (i == r)
-          throw exc::engine_error("regularTriangulation: columns "
+          throw exc::engine_error("columns "
                                       + std::to_string(j1) + " and "
-                                      + std::to_string(j2) + " are equal");
+                                      + std::to_string(j2) + " of the configuration are equal");
       }
 }
 
@@ -292,8 +293,8 @@ const Matrix* regularTriangulation(const Matrix* V,
   if (H->n_cols() != n)
     throw exc::engine_error(
         "regularTriangulation: V and H should have the same number of columns");
-  std::vector<int64_t> Vvec = toInt64RowMajor(V, "regularTriangulation: V");
-  std::vector<int64_t> Hvec = toInt64RowMajor(H, "regularTriangulation: H");
+  std::vector<int64_t> Vvec = toInt64RowMajor(V, "the configuration");
+  std::vector<int64_t> Hvec = toInt64RowMajor(H, "the heights");
   return columnsToMatrix(
       r,
       algorithm == RegularTriangulationAlgorithm::Subset

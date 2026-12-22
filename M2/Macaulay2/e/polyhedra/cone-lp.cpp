@@ -297,13 +297,13 @@ void LiveConeLP::deleteRows(const std::vector<int64_t>& ids)
     {
       auto it = mPosition.find(id);
       if (it == mPosition.end())
-        throw exc::engine_error("LiveConeLP::deleteRows: " + std::to_string(id) +
-                                " is not the id of a row");
+        throw exc::engine_error(std::to_string(id) +
+                                " is not the id of a row of the cone LP");
       positions.push_back(it->second);
     }
   std::sort(positions.begin(), positions.end());
   if (std::adjacent_find(positions.begin(), positions.end()) != positions.end())
-    throw exc::engine_error("LiveConeLP::deleteRows: an id occurs twice");
+    throw exc::engine_error("a row id occurs twice");
   if (positions.empty()) return;
 
   mSolver->deleteRows(positions);

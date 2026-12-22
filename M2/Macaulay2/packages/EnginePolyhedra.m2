@@ -50,25 +50,27 @@ importFrom_Core {
 -- functions need entries less than 2^63 in absolute value.
 ------------------------------------------------------------------------
 
--- checkZZ(A, fn, what): A must be over ZZ.  fn is the name of the function
--- called by the user, what describes A, for the error message.
-checkZZ = (A, fn, what) -> if ring A =!= ZZ then
-    error(fn | ": expected " | what | " over ZZ (multiply by a common denominator to clear denominators)")
+-- checkZZ(A, what): A must be over ZZ; what describes A, for the error message.
+-- Error messages here say what is wrong in the user's terms, and do not name
+-- functions (the user may have called a function of another package).
+checkZZ = (A, what) -> if ring A =!= ZZ then error("expected " | what | " to be over ZZ")
 
 ------------------------------------------------------------------------
 -- Regular triangulations
 ------------------------------------------------------------------------
 
 -- heightLevels(h, n): the heights as a matrix with one row per level.
+-- this method checks that its input h is well-formed, and then makes a height matrix over ZZ.
+--   all entries are expected to be integer or rational
 heightLevels = method()
 heightLevels(List, ZZ) := Matrix => (h, n) -> (
-    if #h != n then error("engineRegularTriangulation: expected ", n, " heights, one for each column");
+    if #h != n then error("expected ", n, " heights, one for each column of the configuration");
     if not all(h, x -> instance(x, ZZ) or instance(x, QQ)) then
-        error "engineRegularTriangulation: expected the heights to be integers or rational numbers";
+        error "expected the heights to be integers or rational numbers";
     heightLevels(if all(h, x -> instance(x, ZZ)) then matrix {h} else matrix(QQ, {h}), n))
 heightLevels(Matrix, ZZ) := Matrix => (H, n) -> (
     if numColumns H != n then
-        error("engineRegularTriangulation: expected a matrix of heights with ", n, " columns, one for each column");
+        error("expected the matrix of heights to have ", n, " columns, one for each column of the configuration");
     if ring H === ZZ then H
     else if ring H === QQ then (
         -- each level times the positive integer clearing its denominators
@@ -76,16 +78,16 @@ heightLevels(Matrix, ZZ) := Matrix => (H, n) -> (
         matrix(ZZ, apply(entries H, r -> (
                     d := lcm apply(r, a -> denominator a);
                     apply(r, a -> lift(d*a, ZZ))))))
-    else error "engineRegularTriangulation: expected the heights over ZZ or QQ")
+    else error "expected the heights to be over ZZ or QQ")
 
 strategyNumber = strategy -> (
     if strategy === "incremental" then 0
     else if strategy === "subset" then 1
-    else error "engineRegularTriangulation: expected Strategy => \"incremental\" or \"subset\"")
+    else error "expected Strategy => \"incremental\" or \"subset\"")
 
 engineRegularTriangulation = method(Options => {Strategy => "incremental"})
 engineRegularTriangulation(Matrix, Matrix) := List => opts -> (V, H) -> (
-    checkZZ(V, "engineRegularTriangulation", "the configuration");
+    checkZZ(V, "the configuration");
     H = heightLevels(H, numColumns V);
     strategy := strategyNumber opts.Strategy;
     cells := entries transpose map(ZZ, rawRegularTriangulation(raw V, raw H, strategy));
@@ -98,8 +100,9 @@ engineRegularTriangulation Matrix := List => opts -> V ->
 ------------------------------------------------------------------------
 -- Cone LPs
 --
--- The engine (e/polyhedra/cone-lp.hpp) decides whether the open cone
--- {x : z . x > 0 for every row z} is nonempty, by an LP in floating point.
+-- The engine (e/polyhedra/cone-lp.hpp) decides whether the interior of the
+-- cone {x : z . x >= 0 for every row z}, i.e. {x : z . x > 0 for every row z},
+-- is nonempty (a zero row makes it empty), by an LP in floating point.
 -- An interior answer is made exact in the engine (an integer witness,
 -- checked exactly); for an empty answer, cilpExactCertificate makes an exact
 -- (Gordan) certificate from the LP's duals.
@@ -151,12 +154,12 @@ toString ConeLPComputation := C -> toString raw C
 
 engineConeLP = method()
 engineConeLP ZZ := ConeLPComputation => n -> (
-    if n < 0 then error "engineConeLP: expected a nonnegative number of variables";
+    if n < 0 then error "expected a nonnegative number of variables";
     new ConeLPComputation from {
         symbol RawComputation => rawConeLP n,
         symbol NumberOfVariables => n})
 engineConeLP Matrix := ConeLPComputation => Z -> (
-    checkZZ(Z, "engineConeLP", "the inequalities");
+    checkZZ(Z, "the inequalities");
     C := engineConeLP numColumns Z;
     engineAddRows(C, Z);
     C)
@@ -164,13 +167,13 @@ engineConeLP Matrix := ConeLPComputation => Z -> (
 engineAddRows = method()
 engineAddRows(ConeLPComputation, Matrix) := List => (C, Z) -> (
     if numColumns Z != C.NumberOfVariables then
-        error("engineAddRows: expected a matrix with ", C.NumberOfVariables, " columns");
-    checkZZ(Z, "engineAddRows", "the inequalities");
+        error("expected the inequalities to have ", C.NumberOfVariables, " columns, one for each variable");
+    checkZZ(Z, "the inequalities");
     rawConeLPAddRows(raw C, raw Z))
 
 engineDeleteRows = method()
 engineDeleteRows(ConeLPComputation, List) := (C, ids) -> (
-    if not all(ids, i -> instance(i, ZZ)) then error "engineDeleteRows: expected a list of row ids";
+    if not all(ids, i -> instance(i, ZZ)) then error "expected a list of row ids";
     rawConeLPDeleteRows(raw C, ids);)
 
 engineRowIds = method()
@@ -194,7 +197,7 @@ engineIsInterior = method()
 engineIsInterior(ConeLPComputation, List) := Boolean => (C, w) -> (
     n := C.NumberOfVariables;
     if #w != n or not all(w, a -> instance(a, ZZ)) then
-        error("engineIsInterior: expected a list of ", n, " integers");
+        error("expected a list of ", n, " integers, one for each variable");
     rawConeLPIsInterior(raw C, raw map(ZZ^1, ZZ^n, {w})))
 
 engineConeLPStats = method()
@@ -204,7 +207,7 @@ engineConeLPStats ConeLPComputation := HashTable => C -> (
 
 engineConeLatticeInteriorPoint = method()
 engineConeLatticeInteriorPoint Matrix := List => Z -> (
-    checkZZ(Z, "engineConeLatticeInteriorPoint", "the inequalities");
+    checkZZ(Z, "the inequalities");
     r := rawConeLatticeInteriorPoint raw Z;
     if r#0 == 0 then {true, r#2}
     else if r#0 == 1 then (
@@ -232,14 +235,16 @@ doc ///
       @UL {
           {TO engineRegularTriangulation, ": the regular triangulation of a point or
               vector configuration given by heights, computed exactly"},
-          {TO ConeLPComputation, ": linear programs deciding whether an open cone is
-              nonempty, for a sequence of cones that differ in a few inequalities"},
+          {TO ConeLPComputation, ": linear programs deciding whether the interior of a
+              cone is nonempty, for a sequence of cones that differ in a few inequalities"},
           {TO engineConeLatticeInteriorPoint, ": the same question for one cone"}
           }@
     Text
       Conventions: a configuration of points or vectors is given by the columns of a
-      matrix; a cone is given by the rows $z$ of a matrix, as the open cone
-      $\{x : z \cdot x > 0\}$.  These matrices must be over @TO ZZ@, with entries
+      matrix; a cone is given by the rows $z$ of a matrix, as
+      $\{x : z \cdot x \ge 0\}$, and the cone functions are about its interior
+      $\{x : z \cdot x > 0\}$ (a zero row is treated as the strict inequality $0 \cdot x > 0$, so the
+      interior counts as empty; this matters only for zero rows).  These matrices must be over @TO ZZ@, with entries
       less than $2^{63}$ in absolute value.  For rational data, clear denominators
       first: multiplying a whole configuration, or a single inequality, by a
       positive integer does not change the answer, for example
@@ -333,10 +338,16 @@ doc ///
     a linear program for the interior of a cone, whose inequalities can change
   Description
     Text
-      A cone LP decides whether the open cone
-      $\{x \in \RR^n : z \cdot x > 0 \text{ for every row } z\}$ is nonempty, for a
-      list of integer rows $z$, and gives either an integer point of the cone, or a
-      certificate that it is empty.  Rows can be added and deleted, and each solve
+      A cone LP decides whether the interior of the cone
+      $C = \{x \in \RR^n : z \cdot x \ge 0 \text{ for every row } z\}$ is nonempty,
+      for a list of integer rows $z$, and gives either an integer point of the
+      interior, or a certificate that it is empty.  When no row is zero, the
+      interior of $C$ is $\{x : z \cdot x > 0 \text{ for every row } z\}$ (a zero row is treated as the strict inequality $0 \cdot x > 0$, so the
+      interior counts as empty; this matters only for zero rows).  A cone LP has a fixed number $n \ge 0$ of
+      {\em variables}, the coordinates of $x = (x_1, \ldots, x_n)$: every row $z$ is
+      an integer vector of length $n$ (a row of a matrix with $n$ columns), and the
+      cone lies in $\RR^n$.  The number of variables is set when the cone LP is
+      made, by @TO engineConeLP@, and does not change.  Rows can be added and deleted, and each solve
       starts from the solution of the previous one.  So a sequence of cones that
       differ in a few rows, as along a walk through flips of triangulations, or in
       a depth first search adding and removing blocks of rows, is solved much
@@ -349,9 +360,10 @@ doc ///
           {TO engineAddRows, ": adds rows; returns their ids"},
           {TO engineDeleteRows, ": deletes rows, by id"},
           {TO engineRowIds, " and ", TO (matrix, ConeLPComputation), ": the current rows"},
-          {TO engineInteriorPoint, ": solves: an integer point of the open cone, or a certificate
-              that it is empty"},
-          {TO engineIsInterior, ": whether a given integer vector is in the open cone (no LP)"},
+          {TO engineInteriorPoint, ": solves: an integer point of the interior of the cone, or a
+              certificate that it is empty"},
+          {TO engineIsInterior, ": whether a given integer vector is in the interior of the
+              cone (no LP)"},
           {TO engineConeLPStats, ": the number of solves, cold restarts and failures"}
           }@
     Text
@@ -508,7 +520,7 @@ doc ///
     engineInteriorPoint
     (engineInteriorPoint, ConeLPComputation)
   Headline
-    an integer point of the open cone of a cone LP, or a certificate that it is empty
+    an integer point of the interior of the cone of a cone LP, or a certificate that it is empty
   Usage
     engineInteriorPoint C
   Inputs
@@ -522,11 +534,11 @@ doc ///
       the previous solve, and returns:
     Text
       @UL {
-          {TT "{true, w}", ": the open cone is nonempty; ", TT "w", " is a list of
+          {TT "{true, w}", ": the interior is nonempty; ", TT "w", " is a list of
               integers with ", TEX "$z \\cdot w > 0$", " for every row ",
               TEX "$z$", " (checked exactly), with gcd 1 (", TT "w = 0",
               " if there are no rows)"},
-          {TT "{false, y}", ": the open cone is empty; ", TT "y", " is a hash
+          {TT "{false, y}", ": the interior is empty; ", TT "y", " is a hash
               table from row ids to positive integers, with ",
               TEX "$\\sum y_i z_i = 0$", " exactly (a certificate, by
               Gordan's theorem)"},
@@ -550,7 +562,7 @@ doc ///
     engineIsInterior
     (engineIsInterior, ConeLPComputation, List)
   Headline
-    whether an integer vector is in the open cone of a cone LP
+    whether an integer vector is in the interior of the cone of a cone LP
   Usage
     engineIsInterior(C, w)
   Inputs
@@ -565,7 +577,7 @@ doc ///
     Text
       This is an exact test, and solves no linear program.  It can be used, for
       example, to see whether a point found before some rows changed is still in
-      the open cone.
+      the interior.
     Example
       C = engineConeLP matrix {{1,0}, {1,1}};
       engineIsInterior(C, {1,0})
@@ -606,13 +618,12 @@ doc ///
     engineConeLatticeInteriorPoint
     (engineConeLatticeInteriorPoint, Matrix)
   Headline
-    an integer point of an open cone, or a certificate that it is empty
+    an integer point of the interior of a cone, or a certificate that it is empty
   Usage
     engineConeLatticeInteriorPoint Z
   Inputs
     Z:Matrix
-      over @TO ZZ@, whose rows $z$ give the open cone
-      $\{x : z \cdot x > 0\}$
+      over @TO ZZ@, whose rows $z$ give the cone $\{x : z \cdot x \ge 0\}$
   Outputs
     :List
       {\tt \{true, w\}}, {\tt \{false, y\}} or {\tt \{null, r\}}
@@ -741,6 +752,11 @@ TEST /// -- cone LPs: examples, errors, and random sequences of additions and de
   assert(engineConeLatticeInteriorPoint map(ZZ^0, ZZ^3, 0) == {true, {0,0,0}});
   assert(engineConeLatticeInteriorPoint map(ZZ^2, ZZ^0, 0) == {false, {1,0}});
   assert(engineConeLatticeInteriorPoint matrix {{-1,0},{1,0},{0,-1}} == {false, {1,1,0}});
+  -- a zero row counts as 0 . x > 0: the interior counts as empty
+  assert(engineConeLatticeInteriorPoint matrix {{1,0},{0,0}} == {false, {0,1}});
+  C = engineConeLP matrix {{1,0},{0,0}};
+  assert(engineInteriorPoint C === {false, hashTable {1 => 1}});
+  assert(not engineIsInterior(C, {1,0}));
   -- random sequences: each answer is checked exactly, and agrees with
   -- engineConeLatticeInteriorPoint on the same rows, and with the older,
   -- independent LP code rawConeInteriorPoint (which uses A x < 0)

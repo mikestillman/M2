@@ -43,25 +43,17 @@ importFrom_Core {
     }
 
 ------------------------------------------------------------------------
--- Conventions: a matrix over ZZ or QQ is accepted wherever a configuration
--- or a set of inequalities is expected; over QQ, each column (point or
--- vector) or row (inequality, height level) is multiplied by the positive
--- integer clearing its denominators, which does not change the answer.  The
--- engine functions need entries less than 2^63 in absolute value.
+-- Conventions: configurations and inequalities are matrices over ZZ (the
+-- caller clears denominators: scaling a whole configuration, or one
+-- inequality, by a positive integer does not change the answer).  Heights
+-- may be rational: each height level is scaled to integers here.  The engine
+-- functions need entries less than 2^63 in absolute value.
 ------------------------------------------------------------------------
 
--- integerRows(A, fn): A over ZZ, or each row of A (over QQ) multiplied by a
--- positive integer that clears its denominators. fn is a String: the function name
--- to use for error messages.
-integerRows = (A, fn) -> (
-    R := ring A;
-    if R === ZZ then A
-    else if R === QQ then (
-        if numRows A == 0 then return map(ZZ^0, ZZ^(numColumns A), 0);
-        matrix(ZZ, apply(entries A, r -> (
-                    d := lcm apply(r, a -> denominator a);
-                    apply(r, a -> lift(d*a, ZZ))))))
-    else error(fn | ": expected a matrix over ZZ or QQ"))
+-- checkZZ(A, fn, what): A must be over ZZ.  fn is the name of the function
+-- called by the user, what describes A, for the error message.
+checkZZ = (A, fn, what) -> if ring A =!= ZZ then
+    error(fn | ": expected " | what | " over ZZ (multiply by a common denominator to clear denominators)")
 
 ------------------------------------------------------------------------
 -- Regular triangulations
@@ -73,39 +65,30 @@ heightLevels(List, ZZ) := Matrix => (h, n) -> (
     if #h != n then error("engineRegularTriangulation: expected ", n, " heights, one for each column");
     if not all(h, x -> instance(x, ZZ) or instance(x, QQ)) then
         error "engineRegularTriangulation: expected the heights to be integers or rational numbers";
-    if all(h, x -> instance(x, ZZ)) then matrix {h} else matrix(QQ, {h}))
+    heightLevels(if all(h, x -> instance(x, ZZ)) then matrix {h} else matrix(QQ, {h}), n))
 heightLevels(Matrix, ZZ) := Matrix => (H, n) -> (
     if numColumns H != n then
         error("engineRegularTriangulation: expected a matrix of heights with ", n, " columns, one for each column");
-    if ring H =!= ZZ and ring H =!= QQ then
-        error "engineRegularTriangulation: expected the heights over ZZ or QQ";
-    H)
+    if ring H === ZZ then H
+    else if ring H === QQ then (
+        -- each level times the positive integer clearing its denominators
+        if numRows H == 0 then return map(ZZ^0, ZZ^n, 0);
+        matrix(ZZ, apply(entries H, r -> (
+                    d := lcm apply(r, a -> denominator a);
+                    apply(r, a -> lift(d*a, ZZ))))))
+    else error "engineRegularTriangulation: expected the heights over ZZ or QQ")
 
--- integralConfiguration(V, H): (V', H') over ZZ with the same regular
--- triangulation: column j of V and of H is multiplied by the positive integer
--- clearing the denominators of column j of V, then each row of H by the
--- positive integer clearing its denominators.
-integralConfiguration = (V, H) -> (
-    if ring V === QQ then (
-        d := apply(entries transpose V, c -> lcm apply(c, denominator));
-        D := diagonalMatrix(QQ, d);
-        V = lift(V * D, ZZ);
-        H = (promote(H, QQ)) * D);
-    (V, integerRows(H, "engineRegularTriangulation")))
+strategyNumber = strategy -> (
+    if strategy === "incremental" then 0
+    else if strategy === "subset" then 1
+    else error "engineRegularTriangulation: expected Strategy => \"incremental\" or \"subset\"")
 
-algorithmNumber = alg -> (
-    if alg === "incremental" then 0
-    else if alg === "subset" then 1
-    else error "engineRegularTriangulation: expected Algorithm => \"incremental\" or \"subset\"")
-
-engineRegularTriangulation = method(Options => {Algorithm => "incremental"})
+engineRegularTriangulation = method(Options => {Strategy => "incremental"})
 engineRegularTriangulation(Matrix, Matrix) := List => opts -> (V, H) -> (
-    if ring V =!= ZZ and ring V =!= QQ then
-        error "engineRegularTriangulation: expected a matrix over ZZ or QQ";
+    checkZZ(V, "engineRegularTriangulation", "the configuration");
     H = heightLevels(H, numColumns V);
-    alg := algorithmNumber opts.Algorithm;
-    (V1, H1) := integralConfiguration(V, H);
-    cells := entries transpose map(ZZ, rawRegularTriangulation(raw V1, raw H1, alg));
+    strategy := strategyNumber opts.Strategy;
+    cells := entries transpose map(ZZ, rawRegularTriangulation(raw V, raw H, strategy));
     if #cells == 0 then null else cells)
 engineRegularTriangulation(Matrix, List) := List => opts -> (V, h) ->
     engineRegularTriangulation(V, heightLevels(h, numColumns V), opts)
@@ -173,6 +156,7 @@ engineConeLP ZZ := ConeLPComputation => n -> (
         symbol RawComputation => rawConeLP n,
         symbol NumberOfVariables => n})
 engineConeLP Matrix := ConeLPComputation => Z -> (
+    checkZZ(Z, "engineConeLP", "the inequalities");
     C := engineConeLP numColumns Z;
     engineAddRows(C, Z);
     C)
@@ -181,7 +165,8 @@ engineAddRows = method()
 engineAddRows(ConeLPComputation, Matrix) := List => (C, Z) -> (
     if numColumns Z != C.NumberOfVariables then
         error("engineAddRows: expected a matrix with ", C.NumberOfVariables, " columns");
-    rawConeLPAddRows(raw C, raw integerRows(Z, "engineAddRows")))
+    checkZZ(Z, "engineAddRows", "the inequalities");
+    rawConeLPAddRows(raw C, raw Z))
 
 engineDeleteRows = method()
 engineDeleteRows(ConeLPComputation, List) := (C, ids) -> (
@@ -219,7 +204,7 @@ engineConeLPStats ConeLPComputation := HashTable => C -> (
 
 engineConeLatticeInteriorPoint = method()
 engineConeLatticeInteriorPoint Matrix := List => Z -> (
-    Z = integerRows(Z, "engineConeLatticeInteriorPoint");
+    checkZZ(Z, "engineConeLatticeInteriorPoint", "the inequalities");
     r := rawConeLatticeInteriorPoint raw Z;
     if r#0 == 0 then {true, r#2}
     else if r#0 == 1 then (
@@ -254,11 +239,12 @@ doc ///
     Text
       Conventions: a configuration of points or vectors is given by the columns of a
       matrix; a cone is given by the rows $z$ of a matrix, as the open cone
-      $\{x : z \cdot x > 0\}$.  Matrices may be over @TO ZZ@ or @TO QQ@; over
-      @TO QQ@, each point, vector, height level or inequality is first multiplied
-      by a positive integer clearing its denominators, which does not change the
-      answer.  The entries (after this scaling) must be less than $2^{63}$ in
-      absolute value.  All answers are exact.
+      $\{x : z \cdot x > 0\}$.  These matrices must be over @TO ZZ@, with entries
+      less than $2^{63}$ in absolute value.  For rational data, clear denominators
+      first: multiplying a whole configuration, or a single inequality, by a
+      positive integer does not change the answer, for example
+      {\tt lift(d * A, ZZ)}, where $d$ is a common denominator of the entries
+      of $A$.  Heights may be rational.  All answers are exact.
 ///
 
 doc ///
@@ -267,7 +253,7 @@ doc ///
     (engineRegularTriangulation, Matrix, List)
     (engineRegularTriangulation, Matrix, Matrix)
     (engineRegularTriangulation, Matrix)
-    [engineRegularTriangulation, Algorithm]
+    [engineRegularTriangulation, Strategy]
   Headline
     the regular triangulation given by heights
   Usage
@@ -276,7 +262,7 @@ doc ///
     engineRegularTriangulation V
   Inputs
     V:Matrix
-      over @TO ZZ@ or @TO QQ@, of rank equal to its number of rows, whose columns
+      over @TO ZZ@, of rank equal to its number of rows, whose columns
       are distinct; they are the points (in homogeneous coordinates) or vectors
       of the configuration
     h:List
@@ -284,7 +270,7 @@ doc ///
     H:Matrix
       over @TO ZZ@ or @TO QQ@, with one column for each column of $V$, whose rows
       are height levels, compared in order
-    Algorithm=>String
+    Strategy=>String
       {\tt "incremental"} (the default), a beneath-beyond algorithm, or
       {\tt "subset"}, which tests every subset of the columns of size the number
       of rows of $V$ (slow; it is there as an independent check)
@@ -417,7 +403,7 @@ doc ///
     n:ZZ
       the number of variables, nonnegative
     Z:Matrix
-      over @TO ZZ@ or @TO QQ@, whose rows $z$ are the inequalities $z \cdot x > 0$
+      over @TO ZZ@, whose rows $z$ are the inequalities $z \cdot x > 0$
   Outputs
     C:ConeLPComputation
       in $n$ variables with no rows, or in {\tt numColumns Z} variables with the
@@ -425,7 +411,7 @@ doc ///
   Description
     Example
       C = engineConeLP 3
-      C = engineConeLP matrix {{1,0,0}, {0,1,0}, {1/2,-1/3,1}}
+      C = engineConeLP matrix {{1,0,0}, {0,1,0}, {3,-2,6}}
       matrix C
   SeeAlso
     ConeLPComputation
@@ -443,19 +429,16 @@ doc ///
   Inputs
     C:ConeLPComputation
     Z:Matrix
-      over @TO ZZ@ or @TO QQ@, with one column for each variable of $C$, whose rows
+      over @TO ZZ@, with one column for each variable of $C$, whose rows
       $z$ are the new inequalities $z \cdot x > 0$
   Outputs
     ids:List
       the ids of the new rows, in order
   Description
-    Text
-      A row over @TO QQ@ is multiplied by the positive integer clearing its
-      denominators.
     Example
       C = engineConeLP 2;
       engineAddRows(C, matrix {{1,0}, {0,1}})
-      engineAddRows(C, matrix {{1/2,-1/3}})
+      engineAddRows(C, matrix {{3,-2}})
       matrix C
   SeeAlso
     ConeLPComputation
@@ -628,7 +611,7 @@ doc ///
     engineConeLatticeInteriorPoint Z
   Inputs
     Z:Matrix
-      over @TO ZZ@ or @TO QQ@, whose rows $z$ give the open cone
+      over @TO ZZ@, whose rows $z$ give the open cone
       $\{x : z \cdot x > 0\}$
   Outputs
     :List
@@ -665,9 +648,9 @@ TEST /// -- engineRegularTriangulation: small examples, options, errors
   assert(engineRegularTriangulation(V, matrix {{0,0,0,0},{0,1,0,0}}) == {{0,1,3},{0,2,3}});
   assert(engineRegularTriangulation(V, {0,1/2,0,0}) == {{0,1,3},{0,2,3}});
   assert(engineRegularTriangulation(V, {0,0,0,0}) == engineRegularTriangulation V);
-  assert(engineRegularTriangulation(V, {0,1,0,0}, Algorithm => "subset") == {{0,1,3},{0,2,3}});
-  -- rational points: each column scaled; the same cells
-  assert(engineRegularTriangulation((1/3) * (V ** QQ), {0,1,0,0}) == {{0,1,3},{0,2,3}});
+  assert(engineRegularTriangulation(V, {0,1,0,0}, Strategy => "subset") == {{0,1,3},{0,2,3}});
+  -- a configuration over QQ is an error (rational heights are fine)
+  assert(try (engineRegularTriangulation((1/3) * (V ** QQ), {0,1,0,0}); false) else true);
   -- not fine
   V2 = matrix {{1,1,1,1,1}, {0,2,0,2,1}, {0,0,2,2,1}};
   assert(engineRegularTriangulation(V2, {0,0,0,0,5}) == {{0,1,2},{1,2,3}});
@@ -678,7 +661,7 @@ TEST /// -- engineRegularTriangulation: small examples, options, errors
   assert(engineRegularTriangulation(W, {-1,1,-1,1}) === null);
   -- errors
   assert(try (engineRegularTriangulation(V, {0,1,0}); false) else true);
-  assert(try (engineRegularTriangulation(V, Algorithm => "foo"); false) else true);
+  assert(try (engineRegularTriangulation(V, Strategy => "foo"); false) else true);
   assert(try (engineRegularTriangulation(matrix {{1,1},{0,0}}); false) else true);  -- rank 1
   assert(try (engineRegularTriangulation(matrix {{1,1,1},{0,1,1}}); false) else true);  -- equal columns
   assert(try (engineRegularTriangulation(V ** RR); false) else true);
@@ -697,7 +680,7 @@ TEST /// -- engineRegularTriangulation: the two algorithms agree, and the cells
       for k from 0 to 3 do (
           H := if k == 0 then map(ZZ^0, ZZ^n, 0) else random(ZZ^1, ZZ^n, Height => 5);
           T := engineRegularTriangulation(V, H);
-          assert(T == engineRegularTriangulation(V, H, Algorithm => "subset"));
+          assert(T == engineRegularTriangulation(V, H, Strategy => "subset"));
           assert all(T, c -> #c == d + 1 and det V_c != 0);
           v := sum(T, c -> abs det V_c);
           if vol === null then vol = v else assert(v == vol));
@@ -735,10 +718,10 @@ TEST /// -- cone LPs: examples, errors, and random sequences of additions and de
   stats = engineConeLPStats C;
   assert(sort keys stats == {"cold restarts", "failures", "solves"});
   assert(stats#"failures" == 0);
-  -- rows over QQ are scaled
-  C = engineConeLP matrix {{1/2, -1/3}, {-1/5, 1/7}};
-  assert(matrix C == matrix {{3,-2},{-7,5}});
-  checkAnswer(C, engineInteriorPoint C);
+  -- inequalities over QQ are an error
+  assert(try (engineConeLP matrix {{1/2, -1/3}, {-1/5, 1/7}}; false) else true);
+  assert(try (engineAddRows(engineConeLP 2, matrix {{1/2, -1/3}}); false) else true);
+  assert(try (engineConeLatticeInteriorPoint matrix {{1/2, -1/3}}; false) else true);
   -- n = 0
   C = engineConeLP 0;
   assert(engineInteriorPoint C == {true, {}});
@@ -792,18 +775,26 @@ TEST /// -- cone LPs: examples, errors, and random sequences of additions and de
   restart
   needsPackage "EnginePolyhedra"
 *-
-"TEST"
-/// -- MES
+TEST /// -- MES
   -- engineRegularTriangulation
   -- How
   A = matrix{{483753485729853728957238972, 26713542167351263521765376156237615, 263521352135968948569876},
       {234123521435624, 670978597850978, 56097659078560978570}}
   (ans, err) = trap engineRegularTriangulation A
   assert(ans === null and instance(err, Error))
+
+  A = matrix{{2^63-1, 2^63, 2^63+1}, {1, 3, 5}}
+  (ans, err) = trap engineRegularTriangulation A
+  assert(ans === null and instance(err, Error))
+  
+  A = matrix{{1/3, 2/5, 2/3}, {1/5, 1/3, 1/5}}
+  (ans, err) = trap engineRegularTriangulation A
+  assert(ans === null and instance(err, Error))
+  
   A = matrix{{1,1,1,1,1},{1,2,3,4,5},{1,4,9,16,25}}
   engineRegularTriangulation A
-  (ams, err) = trap engineRegularTriangulation A
-  assert(and err === null)
+  (ans, err) = trap engineRegularTriangulation A
+  assert(err === null)
 
   A = transpose matrix {
       {-1, 0, 0, 0},
@@ -819,13 +810,30 @@ TEST /// -- cone LPs: examples, errors, and random sequences of additions and de
         {1, 2, 3, 4}, {1, 2, 3, 5}, {1, 2, 4, 5}, {1, 3, 4, 5},
         {2, 3, 4, 6}, {2, 3, 5, 6}, {2, 4, 5, 6}, {3, 4, 5, 7},
         {3, 4, 6, 7}, {3, 5, 6, 7}, {4, 5, 6, 7}}
-      engineRegularTriangulation(A, {0, 12, 5, 1, 2, 7, 8, 4})
+      )
+  assert(
+      engineRegularTriangulation A ===
+      engineRegularTriangulation(A, Strategy => "subset")
+      )
 
+  engineRegularTriangulation(A, Strategy => "subset")
+  assert(
+      engineRegularTriangulation(A, {0, 12, 5, 1, 2, 7, 8, 4}) === 
+      engineRegularTriangulation(A, {0, 12, 5, 1, 2, 7, 8, 4}, Strategy => "subset")
+      )
+  A1 = (A | matrix{4:{0}}) || matrix{{9:1}}
+  assert(
+      engineRegularTriangulation(A1, matrix{{8:0, -100}}) ==
+      engineRegularTriangulation(A1, matrix{{8:0, -100}}, Strategy => "subset")
       )
 ///
 end--
 
 restart
 uninstallPackage "EnginePolyhedra"
-installPackage("EnginePolyhedra", FileName => "EnginePolyhedra.m2")
+restart
+installPackage "EnginePolyhedra"
 check "EnginePolyhedra"
+
+installPackage("EnginePolyhedra", FileName => "EnginePolyhedra.m2")
+

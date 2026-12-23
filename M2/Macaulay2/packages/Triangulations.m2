@@ -24,6 +24,7 @@ newPackage(
         Keywords => {"Combinatorics"},
         PackageImports => {"FourierMotzkin"},
         PackageExports => {
+            "EnginePolyhedra", -- regular triangulations from heights, cone LPs
             "Topcom", 
             "Polyhedra" -- for regularTriangulation (we add methods), and in examples and tests
             },
@@ -41,7 +42,6 @@ export {
     
     -- types defined here
     "Triangulation",
-    "ConeLPComputation",
 
     "triangulation",
     "vectors",
@@ -96,17 +96,10 @@ export {
     "Cones",
     "GaleDual",
     "Edges",
-    "Steps",
-
-    -- cone LPs
-    "coneLP",
-    "addRows",
-    "deleteRows",
-    "rowIds"
+    "Steps"
     }
 
 protect Cones
-importFrom_"Core" {"raw", "rawConeInteriorPoint", "rawStartComputation"}
 importFrom_"Topcom" {"callTopcom", "topcomPoints"}
 
 -----------------------------------------------------------
@@ -136,32 +129,15 @@ Chirotope == Chirotope := Boolean => (C, D) -> toString C === toString D
 ---- end of Chirotope code --------------------------------
 
 ------------------------------------------------------------------------
--- Cone LPs: is the open cone {x in RR^n : z . x > 0 for every row z} nonempty?
--- The engine (e/polyhedra/cone-lp.hpp) solves an LP in floating point and
--- makes an interior answer exact (an integer witness, checked exactly); an
--- empty answer comes with the LP's duals y, from which cilpExactCertificate
--- makes an exact (Gordan) certificate.
---   coneLP, addRows, deleteRows, rowIds, interiorPoint: a ConeLPComputation,
---     whose rows can change; each solve starts from the previous one.
+-- Cone LPs: is the open cone {x in RR^n : A x < 0} nonempty?  The linear
+-- programs are in the package EnginePolyhedra (ConeLPComputation, for cones
+-- whose rows change, and engineConeLatticeInteriorPoint, for one cone), with
+-- the convention Z x > 0 (so Z = -A).
 --   coneInteriorLatticePoint A: one cone, A x < 0 (not exported).
 -- coneInteriorLatticePoint is a copy of the one in StringTorics/MyPolyhedra
 -- (with the old engine LP); keep the two in step until StringTorics uses
 -- this one.
 ------------------------------------------------------------------------
-
--- The engine functions for cone LPs are only in newer versions of
--- Macaulay2; without them, these functions give an error (and their tests
--- are skipped).
-coreFunction := s -> if Core#"private dictionary"#?s then value Core#"private dictionary"#s else null
-rawConeLP := coreFunction "rawConeLP"
-rawConeLPAddRows := coreFunction "rawConeLPAddRows"
-rawConeLPDeleteRows := coreFunction "rawConeLPDeleteRows"
-rawConeLPRowIds := coreFunction "rawConeLPRowIds"
-rawConeLPRows := coreFunction "rawConeLPRows"
-rawConeLPResult := coreFunction "rawConeLPResult"
-rawConeLatticeInteriorPoint := coreFunction "rawConeLatticeInteriorPoint"
-needConeLP := fn -> if rawConeLP === null then
-    error(fn | ": this version of Macaulay2 does not have the engine cone LP (rawConeLP), needed here")
 
 -- integerRows(A, fn): A over ZZ, or each row of A (over QQ) multiplied by a
 -- positive integer that clears its denominators; this does not change the
@@ -174,90 +150,6 @@ integerRows := (A, fn) -> (
                 apply(r, a -> lift(d*a, ZZ)))))
     else error(fn | ": expected a matrix over ZZ or QQ"))
 
--- cilpExactCertificate(A, y): A an m x n matrix over ZZ, y a list of m real
--- numbers, y >= 0, y^T A ~ 0 (the LP's duals).  Returns z in ZZ^m, z >= 0,
--- z != 0, z^T A == 0 exactly, with gcd(z) = 1; or null.
-cilpExactCertificate := (A, y) -> (
-    m := numRows A;
-    isCert := z -> z =!= null and all(z, a -> a >= 0) and any(z, a -> a > 0)
-                  and matrix{z} * A == 0;
-    ymax := max y;
-    if ymax <= 0 then return null;
-    S := positions(y, a -> a > 1e-9 * ymax);
-    expand := zS -> (
-        h := hashTable apply(#S, i -> S#i => zS#i);
-        apply(m, i -> if h#?i then h#i else 0));
-    -- (a) the kernel of A_S^T is usually 1-dimensional (y is an LP vertex).
-    -- nullSpace over QQ (FLINT): syz over ZZ (a Groebner basis) can take
-    -- minutes for a few hundred rows (e.g. 360 x 406).
-    K := nullSpace mutableMatrix(transpose A^S ** QQ);
-    if numColumns K == 1 then (
-        kq := flatten entries matrix K;
-        dk := lcm apply(kq, denominator);
-        k := apply(kq, a -> lift(dk * a, ZZ));
-        if all(k, a -> a < 0) then k = - k;
-        z := expand k;
-        if isCert z then (g := abs gcd z; return apply(z, a -> a // g))
-        );
-    -- (b) otherwise, rationalize y_S directly.
-    ymin := min apply(S, i -> y#i);
-    for d from 1 to 1000 do (
-        zS := apply(S, i -> round(d * y#i / ymin));
-        z := expand zS;
-        if isCert z then (g := abs gcd z; return apply(z, a -> a // g))
-        );
-    null)
-
--- ConeLPComputation: keys RawComputation (the engine's cone LP) and
--- NumberOfVariables.
-protect RawComputation
-protect NumberOfVariables
-ConeLPComputation = new Type of MutableHashTable
-ConeLPComputation.synonym = "cone LP computation"
-raw ConeLPComputation := C -> C.RawComputation
-net ConeLPComputation := C -> net raw C
-toString ConeLPComputation := C -> toString raw C
-
-coneLP = method()
-coneLP ZZ := ConeLPComputation => n -> (
-    needConeLP "coneLP";
-    if n < 0 then error "coneLP: expected a nonnegative number of variables";
-    new ConeLPComputation from {
-        symbol RawComputation => rawConeLP n,
-        symbol NumberOfVariables => n})
-coneLP Matrix := ConeLPComputation => Z -> (
-    C := coneLP numColumns Z;
-    addRows(C, Z);
-    C)
-
-addRows = method()
-addRows(ConeLPComputation, Matrix) := List => (C, Z) -> (
-    if numColumns Z != C.NumberOfVariables then
-        error("addRows: expected a matrix with ", C.NumberOfVariables, " columns");
-    rawConeLPAddRows(raw C, raw integerRows(Z, "addRows")))
-
-deleteRows = method()
-deleteRows(ConeLPComputation, List) := (C, ids) -> (
-    if not all(ids, i -> instance(i, ZZ)) then error "deleteRows: expected a list of row ids";
-    rawConeLPDeleteRows(raw C, ids);)
-
-rowIds = method()
-rowIds ConeLPComputation := List => C -> rawConeLPRowIds raw C
-
-matrix ConeLPComputation := Matrix => opts -> C -> map(ZZ, rawConeLPRows raw C)
-
--- interiorPoint is a method function of Polyhedra (on Polyhedron).
-interiorPoint ConeLPComputation := List => C -> (
-    rawStartComputation raw C;
-    r := rawConeLPResult raw C;
-    if r#0 == 0 then {true, r#2}
-    else if r#0 == 1 then (
-        ids := rowIds C;
-        z := cilpExactCertificate(matrix C, r#4);
-        if z === null then {null, r}
-        else {false, hashTable for i from 0 to #z-1 list if z#i > 0 then ids#i => z#i else continue})
-    else {null, r})
-
 -- coneInteriorLatticePoint A
 --   A: m x n matrix over ZZ (or QQ); each ROW is an inequality A_i x <= 0
 --     of the cone C = {x in RR^n | A x <= 0}.
@@ -266,28 +158,21 @@ interiorPoint ConeLPComputation := List => C -> (
 --   zero row).  "Interior" here always means this: it depends on A, not just
 --   on the set C.  E.g. for n = 0 and m > 0 the answer is false, although
 --   C = RR^0 is open in RR^0.
---   Uses the engine (rawConeLatticeInteriorPoint, an LP via glpk, the
---   interior answer made exact there), and cilpExactCertificate.
+--   Uses engineConeLatticeInteriorPoint(-A) (an LP via glpk in the engine,
+--   with exact answers).
 --   Returns one of
 --     {true,  v}  v in ZZ^n (a list), A v < 0 in every row.  If m > 0, then
 --                 gcd(v) = 1; if m = 0, then v = 0 (and v = {} if n = 0).
 --     {false, y}  y in ZZ^m (a list), y >= 0, y != 0, y^T A = 0 (Gordan
 --                 certificate: no x has A x < 0).
 --     {null,  r}  the LP's floating answer could not be made exact;
---                 r is (status, t, w, x, y) from rawConeLatticeInteriorPoint.
+--                 r is (status, t, w, x, y), the engine's answer.
 --   Only {true,_} and {false,_} are certified; {null,_} is a numerical failure.
 -- For heft vectors: if degs are the degrees (a list of lists), then
 --   coneInteriorLatticePoint matrix degs = {true, v} means -v is a heft vector.
 coneInteriorLatticePoint = method()
-coneInteriorLatticePoint Matrix := List => A -> (
-    needConeLP "coneInteriorLatticePoint";
-    A = integerRows(A, "coneInteriorLatticePoint");
-    r := rawConeLatticeInteriorPoint raw(-A);
-    if r#0 == 0 then {true, r#2}
-    else if r#0 == 1 then (
-        y := cilpExactCertificate(A, r#4);
-        if y === null then {null, r} else {false, y})
-    else {null, r})
+coneInteriorLatticePoint Matrix := List => A ->
+    engineConeLatticeInteriorPoint(- integerRows(A, "coneInteriorLatticePoint"))
 
 -- coneInteriorLatticePoints(A, rowLists): coneInteriorLatticePoint(A^S) for
 -- each list S of row numbers in rowLists (a List of the answers).  The
@@ -1021,13 +906,9 @@ regularSubdivisionCells(Matrix, Matrix) := List => (M, w) -> (
 -- regularTriangulation (from the Polyhedra package; we add methods for
 -- (Matrix, List), (Matrix, Matrix), Matrix), regularSimplicialFan,
 -- regularStarFan, regularStarTriangulation.  The engine function
--- rawRegularTriangulation (e/interface/polyhedra.h) computes the cells exactly;
--- see its documentation, and regular-triangulation.tex, for the tie-break.
-
--- rawRegularTriangulation is only in newer versions of Macaulay2; without it,
--- these functions give an error (and their tests are skipped).
-rawRegularTriangulation := if Core#"private dictionary"#?"rawRegularTriangulation"
-    then value Core#"private dictionary"#"rawRegularTriangulation" else null
+-- engineRegularTriangulation (package EnginePolyhedra) computes the cells
+-- exactly; see its documentation, and regular-triangulation.tex, for the
+-- tie-break.
 
 -- heightLevels(h, n, fn): the heights h as a matrix with one row per height
 -- level: h is a list of n numbers (one level), or a matrix with n columns
@@ -1075,12 +956,10 @@ integralConfiguration(Matrix, Matrix) := Sequence => (M, H) -> (
 -- Errors from the engine (e.g. two equal columns) are passed on.
 regularCells = method()
 regularCells(Matrix, Matrix, ZZ) := List => (M, H, strategy) -> (
-    if rawRegularTriangulation === null then
-        error "this version of Macaulay2 does not have rawRegularTriangulation, needed for regular triangulations from heights";
     if rank M < numRows M then return null;
     (M1, H1) := integralConfiguration(M, H);
-    cells := entries transpose map(ZZ, rawRegularTriangulation(raw M1, raw H1, strategy));
-    if #cells == 0 then null else cells)
+    engineRegularTriangulation(M1, H1,
+        Strategy => if strategy == 0 then "incremental" else "subset"))
 
 -- configurationRing(A, fn): checks that A is over ZZ or QQ.
 configurationRing = method()
@@ -1528,7 +1407,7 @@ updatedWallTable(Matrix, Sequence) := MutableHashTable => (M, change) -> (
 
 -- Regularity tests along a walk: regularityTracker M is a MutableHashTable
 --   "matrix" => M, the configuration (the columns)
---   "lp"     => a ConeLPComputation on numcols M variables (heights)
+--   "lp"     => a ConeLPComputation (EnginePolyhedra) on numcols M variables (heights)
 --   "rows"   => a MutableHashTable  key => row id: the wall circuits loaded in
 --               the LP (key {inTri, notInTri}, as in wallTable)
 --   "keys"   => a MutableHashTable  row id => key (the inverse)
@@ -1551,7 +1430,7 @@ regularityTracker = method()
 regularityTracker Matrix := MutableHashTable => M -> (
     new MutableHashTable from {
         "matrix" => M,
-        "lp" => coneLP numcols M,
+        "lp" => engineConeLP numcols M,
         "rows" => new MutableHashTable,
         "keys" => new MutableHashTable,
         "tests" => 0})
@@ -1568,15 +1447,15 @@ trackedRegularity(MutableHashTable, Triangulation) := List => (R, T) -> (
     -- the walls of the triangulation loaded before, but not of T: delete
     dropped := select(keys rows, k -> not W#?k);
     if #dropped > 0 then (
-        deleteRows(C, apply(dropped, k -> rows#k));
+        engineDeleteRows(C, apply(dropped, k -> rows#k));
         scan(dropped, k -> (remove(R#"keys", rows#k); remove(rows, k))));
     -- the walls of T not loaded: add
     added := select(wallTableKeys W, k -> not rows#?k);
     if #added > 0 then (
-        ids := addRows(C, matrix apply(added, k -> W#k#1));
+        ids := engineAddRows(C, integerRows(matrix apply(added, k -> W#k#1), "trackedRegularity"));
         scan(#added, i -> (rows#(added#i) = ids#i; R#"keys"#(ids#i) = added#i)));
     R#"tests" = R#"tests" + 1;
-    r := interiorPoint C;
+    r := engineInteriorPoint C;
     T.cache#"trackedRegularity" = (
         if r#0 === true then r
         else if r#0 === false then {false, hashTable apply(pairs r#1, (i, c) -> R#"keys"#i => c)}
@@ -1659,7 +1538,7 @@ galeDual Triangulation := Matrix => T -> galeDual matrix T
 -- ker A, as for galeDual; otherwise each row is scaled by a positive
 -- integer, which does not change the cone).
 -- (A, tri) is regular iff this cone has nonempty interior, which can be
--- tested with interiorPoint coneLP M.
+-- tested with engineInteriorPoint engineConeLP M (EnginePolyhedra).
 
 -- qCoordinates(M, Q, B): a matrix L over QQ with Q * L = 1, so z' = z * L
 -- for z = z' * Q in the row space of Q (any such L gives the same z').  B is a
@@ -1846,10 +1725,8 @@ flipNeighbors Triangulation := List => opts -> T -> (
 -- their walls, so each test changes a few rows of the LP and starts from the
 -- previous solution (at 406 columns: 5-70 ms, instead of 0.5 s).  T0 is
 -- tested first, so that its wall table is known: then those of its flips are
--- updated from it (see wallTable).  Without the engine's cone LP (older
--- Macaulay2): isRegularTriangulation.
+-- updated from it (see wallTable).
 walkRegularity = T0 -> (
-    if rawConeLP === null then return T -> isRegularTriangulation T;
     R := regularityTracker matrix T0;
     trackedRegularity(R, T0);
     T -> first trackedRegularity(R, T))
@@ -2426,7 +2303,7 @@ doc ///
       @SUBSECTION "Linear programs for cones"@
     Text
       @UL {
-          TO ConeLPComputation
+          TO "EnginePolyhedra::ConeLPComputation"
           }@
     Text
       @SUBSECTION "Volumes and GKZ vectors"@
@@ -3485,9 +3362,6 @@ doc ///
     Text
       The function @TO regularTriangulation@ is from the package
       @TO Polyhedra@; this package adds these methods.
-  Caveat
-    This needs a version of Macaulay2 whose engine has the function
-    {\tt rawRegularTriangulation}.
   SeeAlso
     regularSimplicialFan
     regularStarFan
@@ -3538,104 +3412,11 @@ doc ///
       $h_0 + h_2 + h_3 > 0$ (since $v_0 + v_2 + v_3 = 0$).
     Example
       regularSimplicialFan(W, {-1,-1,-1,-1}) === null
-  Caveat
-    This needs a version of Macaulay2 whose engine has the function
-    {\tt rawRegularTriangulation}.
   SeeAlso
     "Triangulations :: regularTriangulation(Matrix,List)"
     regularStarFan
     oneSimplicialFan
     regularTriangulationWeights
-///
-
-doc ///
-  Key
-    ConeLPComputation
-    coneLP
-    (coneLP, ZZ)
-    (coneLP, Matrix)
-    addRows
-    (addRows, ConeLPComputation, Matrix)
-    deleteRows
-    (deleteRows, ConeLPComputation, List)
-    rowIds
-    (rowIds, ConeLPComputation)
-    (matrix, ConeLPComputation)
-    (interiorPoint, ConeLPComputation)
-  Headline
-    a linear program for the interior of a cone, whose inequalities can change
-  Usage
-    C = coneLP n
-    C = coneLP Z
-    ids = addRows(C, Z)
-    deleteRows(C, ids)
-    interiorPoint C
-  Inputs
-    n:ZZ
-      the number of variables
-    Z:Matrix
-      over $\ZZ$ or $\QQ$, with $n$ columns, whose rows $z$ are added as
-      the inequalities $z \cdot x > 0$
-    ids:List
-      of row ids, as returned by {\tt addRows}
-  Outputs
-    C:ConeLPComputation
-      holding the rows; {\tt coneLP Z} has the rows of $Z$
-    ids:List
-      {\tt addRows} returns the ids of the new rows
-    :List
-      {\tt interiorPoint C} returns {\tt \{true, w\}}, {\tt \{false, y\}}
-      or {\tt \{null, r\}}, see below
-  Description
-    Text
-      A cone LP decides whether the open cone
-      $\{x \in \RR^n : z \cdot x > 0$ for every row $z\}$ is nonempty.  Rows
-      can be added and deleted, and each call to {\tt interiorPoint} starts
-      from the solution of the previous one.  This is much faster than
-      solving from scratch when only a few rows change, as along a walk
-      through flips, or in a depth first search that adds and removes
-      blocks of rows.
-    Text
-      {\tt interiorPoint C} returns
-    Text
-      @UL {
-          {TT "{true, w}", ": the cone is nonempty; ", TT "w", " is a list of
-              integers with ", TEX "$z \\cdot w > 0$", " for every row ",
-              TEX "$z$", " (checked exactly), and gcd 1 (", TT "w = 0",
-              " if there are no rows)"},
-          {TT "{false, y}", ": the cone is empty; ", TT "y", " is a hash
-              table from row ids to positive integers, with ",
-              TEX "$\\sum y_i z_i = 0$", " exactly (a certificate, by
-              Gordan's theorem)"},
-          {TT "{null, r}", ": the linear program's floating point answer
-              could not be made exact (this should be rare); ", TT "r",
-              " is the engine's answer"}
-          }@
-    Text
-      Each row has an id, which does not change while the row is there, and
-      is not used again after it is deleted.  {\tt rowIds C} gives the ids
-      of the current rows, in the order of the rows of {\tt matrix C}.
-    Example
-      C = coneLP 2
-      ids = addRows(C, matrix {{1,0}, {0,1}, {1,1}})
-      interiorPoint C
-      deleteRows(C, {ids#1})
-      addRows(C, matrix {{-1,0}})
-      interiorPoint C
-      rowIds C
-      matrix C
-    Text
-      The linear program maximizes $t$ subject to $z \cdot x - t \ge 0$ for
-      every row and $-1 \le x_i \le 1$, in floating point (with GLPK).  When
-      $t > 0$, a multiple of $x/t$ is rounded to an integer vector, which
-      the engine checks exactly.  When $t = 0$, the certificate is computed
-      exactly from the rows on which the dual solution is positive.
-  Caveat
-    This needs a version of Macaulay2 whose engine has the function
-    {\tt rawConeLP}.
-  SeeAlso
-    (secondaryCone, Triangulation)
-    (isRegularTriangulation, Triangulation)
 ///
 
 doc ///
@@ -3700,8 +3481,7 @@ doc ///
       $h$.
   Caveat
     It is an error if the origin is not in the interior of the convex hull
-    of the columns, or if a column is zero.  This needs a version of
-    Macaulay2 whose engine has the function {\tt rawRegularTriangulation}.
+    of the columns, or if a column is zero.
   SeeAlso
     starFans
     oneStarFan
@@ -4316,7 +4096,8 @@ doc ///
     Text
       The triangulation is regular iff this cone has nonempty interior in
       $\mathbb{R}^{N-d}$, which can be tested with
-      {\tt interiorPoint coneLP secondaryCone T} (see @TO coneLP@ and
+      {\tt engineInteriorPoint engineConeLP secondaryCone T} (see
+      @TO "EnginePolyhedra::engineConeLP"@ and
       @TO isRegularTriangulation@).
     Text
       To recover a weight vector $w \in \mathbb{R}^N$ from an interior
@@ -7284,327 +7065,249 @@ TEST ///
 *-
 ///
 TEST /// -- shareCells: triangulations of one configuration share their cells
-debug Triangulations -- for shareCells etc. (outside the block: there it has no effect)
--- skipped if the engine does not have rawRegularTriangulation
-if Core#"private dictionary"#?"rawRegularTriangulation" then (
-  -- each cell of the triangulations Ts is the one stored in M.cache#"cells"
-  shared = (M, Ts) -> all(Ts, T -> all(max T, c -> M.cache#"cells"#c === c));
-  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0},{0,1,0},{1,1,0}};
-  setRandomSeed 1;
-  hs = apply(20, i -> apply(numcols C, j -> random 20));
-  Fs = apply(hs, h -> regularStarFan(C, h));
-  assert shared(C, Fs);
-  -- the cells are those computed without sharing
-  assert all(#hs, i -> max Fs#i == sort apply(regularCells(C, matrix(ZZ, {toList(numcols C : 1), hs#i}), 0), sort));
-  -- regularSimplicialFan, the star triangulations, flips
-  assert shared(C, apply(hs, h -> regularSimplicialFan(C, h)));
-  Ts = apply(Fs, starFanToTriangulationUnchecked);
-  assert shared(matrix first Ts, Ts);
-  F = first Fs;
-  F1s = select(apply(flipCircuits(F, true), c -> flipTriangulation(F, simplicesContaining max F, c)), T -> T =!= null);
-  assert(#F1s > 0 and shared(C, F1s));
-  -- regularTriangulation: one matrix for all the calls on A
-  A = matrix{{0,4,0,1,2,1},{0,0,4,1,1,2}};
-  T1 = regularTriangulation(A, {0,0,0,-1,-1,-1});
-  T2 = regularTriangulation(A, {0,0,0,-3,-1,-2});
-  assert(matrix T1 === matrix T2 and vectors T1 === vectors T2 and shared(matrix T1, {T1, T2}));
-  assert(#max T1 == 7 and #max T2 == 5);
-  -- a flip walk (triangulations with Limit)
-  Ts = triangulations(A, Limit => 10, RegularOnly => false);
-  assert shared(matrix first Ts, Ts);
-  -- beyond sharedCellsLimit cells, new cells are not added
-  B = transpose matrix flatten apply(3, i -> apply(3, j -> {i,j}));
-  T = regularTriangulation(B, {0,0,0,0,-1,0,0,0,0});
-  cells = (matrix T).cache#"cells";
-  n = #cells;
-  for i from n to sharedCellsLimit - 1 do cells#i = i;
-  T' = regularTriangulation(B, {0,-1,0,-1,0,-1,0,-1,0});
-  assert(#cells == sharedCellsLimit and any(max T', c -> not cells#?c));
-  assert all(max T', c -> not cells#?c or cells#c === c);
-)
+debug Triangulations -- for shareCells etc.
+-- each cell of the triangulations Ts is the one stored in M.cache#"cells"
+shared = (M, Ts) -> all(Ts, T -> all(max T, c -> M.cache#"cells"#c === c));
+C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0},{0,1,0},{1,1,0}};
+setRandomSeed 1;
+hs = apply(20, i -> apply(numcols C, j -> random 20));
+Fs = apply(hs, h -> regularStarFan(C, h));
+assert shared(C, Fs);
+-- the cells are those computed without sharing
+assert all(#hs, i -> max Fs#i == sort apply(regularCells(C, matrix(ZZ, {toList(numcols C : 1), hs#i}), 0), sort));
+-- regularSimplicialFan, the star triangulations, flips
+assert shared(C, apply(hs, h -> regularSimplicialFan(C, h)));
+Ts = apply(Fs, starFanToTriangulationUnchecked);
+assert shared(matrix first Ts, Ts);
+F = first Fs;
+F1s = select(apply(flipCircuits(F, true), c -> flipTriangulation(F, simplicesContaining max F, c)), T -> T =!= null);
+assert(#F1s > 0 and shared(C, F1s));
+-- regularTriangulation: one matrix for all the calls on A
+A = matrix{{0,4,0,1,2,1},{0,0,4,1,1,2}};
+T1 = regularTriangulation(A, {0,0,0,-1,-1,-1});
+T2 = regularTriangulation(A, {0,0,0,-3,-1,-2});
+assert(matrix T1 === matrix T2 and vectors T1 === vectors T2 and shared(matrix T1, {T1, T2}));
+assert(#max T1 == 7 and #max T2 == 5);
+-- a flip walk (triangulations with Limit)
+Ts = triangulations(A, Limit => 10, RegularOnly => false);
+assert shared(matrix first Ts, Ts);
+-- beyond sharedCellsLimit cells, new cells are not added
+B = transpose matrix flatten apply(3, i -> apply(3, j -> {i,j}));
+T = regularTriangulation(B, {0,0,0,0,-1,0,0,0,0});
+cells = (matrix T).cache#"cells";
+n = #cells;
+for i from n to sharedCellsLimit - 1 do cells#i = i;
+T' = regularTriangulation(B, {0,-1,0,-1,0,-1,0,-1,0});
+assert(#cells == sharedCellsLimit and any(max T', c -> not cells#?c));
+assert all(max T', c -> not cells#?c or cells#c === c);
 ///
 TEST /// -- wallTable: updated incrementally along flips, equal to the table from scratch
-debug Triangulations -- for wallTable etc. (outside the block: there it has no effect)
--- skipped if the engine does not have rawRegularTriangulation (oneTriangulation uses it)
-if Core#"private dictionary"#?"rawRegularTriangulation" then (
-  -- sameTable(W, T): W agrees with the table from scratch, and with wallCircuits T
-  sameTable = (W, T) -> (
-      V := newWallTable(matrix T, max T);
-      assert(set wallTableKeys W === set wallTableKeys V);
-      assert all(wallTableKeys W, k -> W#k === V#k);
-      assert(set apply(wallTableKeys W, k -> W#k#1) === set apply(wallCircuits T, last));
-      -- each unused column v is in the cone of the simplex ins#v of T (when v is
-      -- on a face of several simplices, any of them gives the same circuit)
-      ins := W#"insertion";
-      assert(sort keys ins === sort keys V#"insertion");
-      assert all(keys ins, v -> member(ins#v, max T) and (
-              c := sort append(ins#v, v);
-              z := circuitOf(matrix T, c);
-              p := position(c, i -> i == v);
-              all(#c, k -> k == p or z#k * z#p <= 0))));
-  counts = new MutableHashTable from {true => 0, false => 0};
-  -- a random flip sequence from T0, checking the wall table at each step
-  walk = (T0, steps, fine) -> (
-      T := T0;
-      wallTable T;
-      for i from 1 to steps do (
-          cs := flipCircuits(T, fine);
-          if #cs == 0 then break;
-          T1 := flipTriangulation(T, simplicesContaining max T, cs#(random(#cs)));
-          if T1 === null then continue;
-          counts#(T1.cache#?"wallChange") = counts#(T1.cache#?"wallChange") + 1;
-          sameTable(wallTable T1, T1);
-          T = T1));
-  setRandomSeed 5;
-  A = transpose matrix flatten apply(3, i -> apply(3, j -> {i,j}));
-  walk(oneTriangulation A, 40, true);
-  walk(oneTriangulation(A, Fine => false), 40, false);  -- with unused columns
-  A3 = transpose matrix flatten flatten apply(3, i -> apply(3, j -> apply(2, k -> {i,j,k})));
-  walk(oneTriangulation A3, 40, true);
-  F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}};
-  for T in simplicialFans(F, Fine => false, RegularOnly => false) do walk(T, 10, false);
-  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0},{0,1,0},{1,1,0}};
-  walk(oneStarFan C, 40, true);
-  walk(oneSimplicialFan(C, Fine => false), 40, false);
-  -- both the incremental update and the computation from scratch were used
-  assert(counts#true > 100 and counts#false > 10);
-)
+debug Triangulations -- for wallTable etc.
+-- sameTable(W, T): W agrees with the table from scratch, and with wallCircuits T
+sameTable = (W, T) -> (
+    V := newWallTable(matrix T, max T);
+    assert(set wallTableKeys W === set wallTableKeys V);
+    assert all(wallTableKeys W, k -> W#k === V#k);
+    assert(set apply(wallTableKeys W, k -> W#k#1) === set apply(wallCircuits T, last));
+    -- each unused column v is in the cone of the simplex ins#v of T (when v is
+    -- on a face of several simplices, any of them gives the same circuit)
+    ins := W#"insertion";
+    assert(sort keys ins === sort keys V#"insertion");
+    assert all(keys ins, v -> member(ins#v, max T) and (
+            c := sort append(ins#v, v);
+            z := circuitOf(matrix T, c);
+            p := position(c, i -> i == v);
+            all(#c, k -> k == p or z#k * z#p <= 0))));
+counts = new MutableHashTable from {true => 0, false => 0};
+-- a random flip sequence from T0, checking the wall table at each step
+walk = (T0, steps, fine) -> (
+    T := T0;
+    wallTable T;
+    for i from 1 to steps do (
+        cs := flipCircuits(T, fine);
+        if #cs == 0 then break;
+        T1 := flipTriangulation(T, simplicesContaining max T, cs#(random(#cs)));
+        if T1 === null then continue;
+        counts#(T1.cache#?"wallChange") = counts#(T1.cache#?"wallChange") + 1;
+        sameTable(wallTable T1, T1);
+        T = T1));
+setRandomSeed 5;
+A = transpose matrix flatten apply(3, i -> apply(3, j -> {i,j}));
+walk(oneTriangulation A, 40, true);
+walk(oneTriangulation(A, Fine => false), 40, false);  -- with unused columns
+A3 = transpose matrix flatten flatten apply(3, i -> apply(3, j -> apply(2, k -> {i,j,k})));
+walk(oneTriangulation A3, 40, true);
+F = matrix {{-1,-1,-1,-1,0,1,1},{-1,-1,-1,0,-1,-1,2},{-1,-1,0,-1,-1,0,2},{-1,0,2,-1,-1,-1,2}};
+for T in simplicialFans(F, Fine => false, RegularOnly => false) do walk(T, 10, false);
+C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0},{0,1,0},{1,1,0}};
+walk(oneStarFan C, 40, true);
+walk(oneSimplicialFan(C, Fine => false), 40, false);
+-- both the incremental update and the computation from scratch were used
+assert(counts#true > 100 and counts#false > 10);
 ///
 
 TEST /// -- regularityTracker: the live LP along flip walks agrees with isRegularTriangulation
-debug Triangulations -- for regularityTracker etc. (outside the block: there it has no effect)
--- skipped if the engine does not have rawConeLP and rawRegularTriangulation
-if Core#"private dictionary"#?"rawConeLP" and Core#"private dictionary"#?"rawRegularTriangulation" then (
-  counts = new MutableHashTable from {true => 0, false => 0};
-  -- checkOne(R, T, A): trackedRegularity(R, T), checked exactly, and against
-  -- isRegularTriangulation; A: the point set (to check the witness), or null
-  checkOne = (R, T, A) -> (
-      r := trackedRegularity(R, T);
-      assert(r#0 === isRegularTriangulation T);
-      W := wallTable T;
-      if r#0 then (
-          w := r#1;
-          assert all(wallCircuits T, c -> sum(#w, i -> c#2#i * w#i) > 0);
-          if A =!= null then assert(max regularTriangulation(A, w) == max T))
-      else (
-          y := r#1;
-          assert all(keys y, k -> W#?k and y#k > 0);
-          assert all(numcols matrix T, j -> sum(keys y, k -> y#k * W#k#1#j) == 0));
-      counts#(r#0) = counts#(r#0) + 1);
-  -- a random flip walk from T0 (through non-regular triangulations too)
-  walk = (T0, steps, fine, A) -> (
-      R := regularityTracker matrix T0;
-      T := T0;
-      checkOne(R, T, A);
-      for i from 1 to steps do (
-          cs := flipCircuits(T, fine);
-          if #cs == 0 then break;
-          T1 := flipTriangulation(T, simplicesContaining max T, cs#(random(#cs)));
-          if T1 === null then continue;
-          checkOne(R, T1, A);
-          T = T1));
-  -- all the triangulations Ts, in a random order (jumps), with one tracker
-  jumps = (Ts, A) -> (
-      R := regularityTracker matrix first Ts;
-      scan(shuffle Ts, T -> (remove(T.cache, "trackedRegularity"); checkOne(R, T, A))));
-  setRandomSeed 7;
-  -- two nested triangles: the smallest point set with non-regular triangulations
-  A = matrix{{0,4,0,1,2,1},{0,0,4,1,1,2}};
-  walk(oneTriangulation A, 100, true, A);
-  walk(oneTriangulation(A, Fine => false), 100, false, A);  -- with unused columns
-  jumps(triangulations(A, Fine => false, Limit => 100, RegularOnly => false), A);
-  A = matrix{{0,12,0,3,6,3,4,5,4},{0,0,12,3,3,6,4,4,5}};
-  walk(oneTriangulation A, 100, true, A);
-  -- over QQ
-  Aq = (1/3) * promote(matrix{{0,4,0,1,2,1},{0,0,4,1,1,2}}, QQ);
-  jumps(triangulations(Aq, Limit => 100, RegularOnly => false), Aq);
-  -- simplicial fans of a vector configuration
-  C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0},{0,1,0},{1,1,0},{0,0,1},{-1,0,1}};
-  walk(oneSimplicialFan C, 100, true, null);
-  walk(oneSimplicialFan(C, Fine => false), 100, false, null);
-  assert(counts#true > 300 and counts#false > 30);
-)
+debug Triangulations -- for regularityTracker etc.
+counts = new MutableHashTable from {true => 0, false => 0};
+-- checkOne(R, T, A): trackedRegularity(R, T), checked exactly, and against
+-- isRegularTriangulation; A: the point set (to check the witness), or null
+checkOne = (R, T, A) -> (
+    r := trackedRegularity(R, T);
+    assert(r#0 === isRegularTriangulation T);
+    W := wallTable T;
+    if r#0 then (
+        w := r#1;
+        assert all(wallCircuits T, c -> sum(#w, i -> c#2#i * w#i) > 0);
+        if A =!= null then assert(max regularTriangulation(A, w) == max T))
+    else (
+        y := r#1;
+        assert all(keys y, k -> W#?k and y#k > 0);
+        assert all(numcols matrix T, j -> sum(keys y, k -> y#k * W#k#1#j) == 0));
+    counts#(r#0) = counts#(r#0) + 1);
+-- a random flip walk from T0 (through non-regular triangulations too)
+walk = (T0, steps, fine, A) -> (
+    R := regularityTracker matrix T0;
+    T := T0;
+    checkOne(R, T, A);
+    for i from 1 to steps do (
+        cs := flipCircuits(T, fine);
+        if #cs == 0 then break;
+        T1 := flipTriangulation(T, simplicesContaining max T, cs#(random(#cs)));
+        if T1 === null then continue;
+        checkOne(R, T1, A);
+        T = T1));
+-- all the triangulations Ts, in a random order (jumps), with one tracker
+jumps = (Ts, A) -> (
+    R := regularityTracker matrix first Ts;
+    scan(shuffle Ts, T -> (remove(T.cache, "trackedRegularity"); checkOne(R, T, A))));
+setRandomSeed 7;
+-- two nested triangles: the smallest point set with non-regular triangulations
+A = matrix{{0,4,0,1,2,1},{0,0,4,1,1,2}};
+walk(oneTriangulation A, 100, true, A);
+walk(oneTriangulation(A, Fine => false), 100, false, A);  -- with unused columns
+jumps(triangulations(A, Fine => false, Limit => 100, RegularOnly => false), A);
+A = matrix{{0,12,0,3,6,3,4,5,4},{0,0,12,3,3,6,4,4,5}};
+walk(oneTriangulation A, 100, true, A);
+-- over QQ
+Aq = (1/3) * promote(matrix{{0,4,0,1,2,1},{0,0,4,1,1,2}}, QQ);
+jumps(triangulations(Aq, Limit => 100, RegularOnly => false), Aq);
+-- simplicial fans of a vector configuration
+C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0},{0,1,0},{1,1,0},{0,0,1},{-1,0,1}};
+walk(oneSimplicialFan C, 100, true, null);
+walk(oneSimplicialFan(C, Fine => false), 100, false, null);
+assert(counts#true > 300 and counts#false > 30);
 ///
 
-TEST /// -- cone LPs: examples, errors, and random add/delete sequences
-debug Triangulations -- for coneInteriorLatticePoint (outside the block: there it has no effect)
--- skipped if the engine does not have rawConeLP
-if Core#"private dictionary"#?"rawConeLP" then (
-  -- checks an answer of interiorPoint C, exactly, against the rows of C
-  checkAnswer = (C, a) -> (
-      A := matrix C;
-      assert(a#0 =!= null);
-      if a#0 then (
-          assert(#a#1 == numColumns A);
-          if numRows A > 0 then
-              assert all(flatten entries(A * transpose matrix {a#1}), x -> x > 0))
-      else (
-          y := a#1;
-          assert(#y > 0 and all(values y, c -> c > 0));
-          ids := rowIds C;
-          assert(sum(#ids, i -> (y#(ids#i) ?? 0) * A^{i}) == 0)));
-  -- examples
-  C = coneLP 2;
-  assert(toString C == "ConeLPComputation(2 variables, 0 rows)");
-  assert(interiorPoint C == {true, {0,0}});
-  assert(addRows(C, matrix {{1,0},{0,1},{1,1}}) == {0,1,2});
-  assert(interiorPoint C == {true, {1,1}});
-  deleteRows(C, {1});
-  assert(addRows(C, matrix {{-1,0}}) == {3});
-  assert(interiorPoint C === {false, hashTable {0 => 1, 3 => 1}});
-  assert(rowIds C == {0,2,3});
-  assert(matrix C == matrix {{1,0},{1,1},{-1,0}});
-  -- rows over QQ are scaled
-  C = coneLP matrix {{1/2, -1/3}, {-1/5, 1/7}};
-  assert(matrix C == matrix {{3,-2},{-7,5}});
-  checkAnswer(C, interiorPoint C);
-  -- n = 0
-  C = coneLP 0;
-  assert(interiorPoint C == {true, {}});
-  addRows(C, map(ZZ^2, ZZ^0, 0));
-  assert(interiorPoint C === {false, hashTable {0 => 1}});
-  -- errors
-  C = coneLP 2;
-  assert(try (coneLP(-1); false) else true);
-  assert(try (addRows(C, matrix {{1,2,3}}); false) else true);
-  assert(try (addRows(C, matrix {{1.5, 2}}); false) else true);
-  ids = addRows(C, matrix {{1,0},{0,1}});
-  assert(try (deleteRows(C, {17}); false) else true);
-  assert(try (deleteRows(C, {ids#0, ids#0}); false) else true);
-  assert(rowIds C == ids);
-  -- coneInteriorLatticePoint (A x < 0): its edge cases
-  assert(coneInteriorLatticePoint map(ZZ^0, ZZ^3, 0) == {true, {0,0,0}});
-  assert(coneInteriorLatticePoint map(ZZ^2, ZZ^0, 0) == {false, {1,0}});
-  assert(coneInteriorLatticePoint matrix {{1,0},{-1,0},{0,1}} == {false, {1,1,0}});
-  -- random add/delete sequences: each answer is checked exactly, and
-  -- agrees with coneInteriorLatticePoint on the same rows
-  setRandomSeed 3;
-  randomRow = (n, h) -> (
-      z := apply(n, j -> random(-4, 4));
-      if sum(n, j -> z#j * h#j) < 0 and random 1.0 < 0.7 then - z else z);
-  counts = new MutableHashTable from {true => 0, false => 0};
-  for s from 1 to 8 do (
-      n := random(2, 6);
-      h := apply(n, j -> random(-3, 3));
-      C := coneLP n;
-      for iter from 1 to 25 do (
-          ids := rowIds C;
-          if #ids < n or random 3 > 0 then
-              addRows(C, matrix apply(random(1, 3), i -> randomRow(n, h)))
-          else
-              deleteRows(C, take(shuffle ids, random(1, min(3, #ids))));
-          a := interiorPoint C;
-          checkAnswer(C, a);
-          assert(a#0 === (coneInteriorLatticePoint(- matrix C))#0);
-          counts#(a#0) = counts#(a#0) + 1));
-  assert(counts#true > 20 and counts#false > 20);
-)
+TEST /// -- coneInteriorLatticePoint (A x < 0; the linear programs are tested in EnginePolyhedra)
+debug Triangulations -- for coneInteriorLatticePoint
+-- edge cases
+assert(coneInteriorLatticePoint map(ZZ^0, ZZ^3, 0) == {true, {0,0,0}});
+assert(coneInteriorLatticePoint map(ZZ^2, ZZ^0, 0) == {false, {1,0}});
+assert(coneInteriorLatticePoint matrix {{1,0},{-1,0},{0,1}} == {false, {1,1,0}});
+-- the sign convention: A x < 0
+assert(coneInteriorLatticePoint matrix {{1}} == {true, {-1}});
+-- rows over QQ are scaled to integers
+A = matrix {{1/2, -1/3}, {-1/5, 1/7}};
+r = coneInteriorLatticePoint A;
+assert(r#0 === true and all(flatten entries(A * transpose matrix {r#1}), x -> x < 0));
+-- (the certificate is for the scaled rows {1,0}, {-1,0})
+assert(coneInteriorLatticePoint matrix {{1/2, 0}, {-1/3, 0}} == {false, {1, 1}});
+assert(try (coneInteriorLatticePoint matrix {{1.5, 2}}; false) else true);
 ///
 
 TEST /// -- regularTriangulation, regularSimplicialFan, regularStarFan (from heights, by the engine)
--- skipped if the engine does not have rawRegularTriangulation
-if Core#"private dictionary"#?"rawRegularTriangulation" then (
-    -- the square: the index tie-break, heights, two levels, rational heights
-    A := transpose matrix {{0,0},{1,0},{0,1},{1,1}};
-    assert(max regularTriangulation A == {{0,1,2},{1,2,3}});
-    assert(max regularTriangulation(A, {0,1,0,0}) == {{0,1,3},{0,2,3}});
-    assert(max regularTriangulation(A, matrix {{0,0,0,0},{0,1,0,0}}) == {{0,1,3},{0,2,3}});
-    assert(max regularTriangulation(A, {0,1/2,0,0}) == {{0,1,3},{0,2,3}});
-    assert(max regularTriangulation(A, {0,0,0,0}) == max regularTriangulation A);
-    -- rational points: the same as the integer points scaled
-    assert(max regularTriangulation((1/3) * (A ** QQ), {0,1,0,0}) == {{0,1,3},{0,2,3}});
-    -- not fine: the center of the doubled square lifted up
-    A2 := transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,1}};
-    assert(max regularTriangulation(A2, {0,0,0,0,5}) == {{0,1,2},{1,2,3}});
-    assert(isFine regularTriangulation(A2, delaunayWeights A2));
-    -- points on a line: no triangulation
-    assert(regularTriangulation transpose matrix {{0,0},{1,1},{2,2}} === null);
-    -- a complete fan, and invalid heights
-    W := transpose matrix {{1,0},{1,1},{0,1},{-1,-1}};
-    assert(max regularSimplicialFan(W, {1,1,1,1}) == {{0,1},{0,3},{1,2},{2,3}});
-    assert(regularSimplicialFan(W, {-1,-1,-1,-1}) === null);
-    -- star fans and star triangulations
-    F := regularStarFan W;
-    assert(max F == {{0,1},{0,3},{1,2},{2,3}});
-    T := regularStarTriangulation W;
-    assert(max T == {{0,1,4},{0,3,4},{1,2,4},{2,3,4}});
-    assert(isStar T and starTriangulationToFan T === F and starFanToTriangulation F === T);
-    -- errors
-    assert(try (regularTriangulation(A, {0,1,0}); false) else true);
-    assert(try (regularTriangulation(A, {0,1,0,"a"}); false) else true);
-    assert(try (regularStarFan transpose matrix {{1,0},{0,1},{1,1}}; false) else true);  -- origin outside
-    assert(try (regularStarFan transpose matrix {{1,0},{0,1},{-1,-1},{0,0}}; false) else true);  -- a zero column
-    )
+-- the square: the index tie-break, heights, two levels, rational heights
+A := transpose matrix {{0,0},{1,0},{0,1},{1,1}};
+assert(max regularTriangulation A == {{0,1,2},{1,2,3}});
+assert(max regularTriangulation(A, {0,1,0,0}) == {{0,1,3},{0,2,3}});
+assert(max regularTriangulation(A, matrix {{0,0,0,0},{0,1,0,0}}) == {{0,1,3},{0,2,3}});
+assert(max regularTriangulation(A, {0,1/2,0,0}) == {{0,1,3},{0,2,3}});
+assert(max regularTriangulation(A, {0,0,0,0}) == max regularTriangulation A);
+-- rational points: the same as the integer points scaled
+assert(max regularTriangulation((1/3) * (A ** QQ), {0,1,0,0}) == {{0,1,3},{0,2,3}});
+-- not fine: the center of the doubled square lifted up
+A2 := transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,1}};
+assert(max regularTriangulation(A2, {0,0,0,0,5}) == {{0,1,2},{1,2,3}});
+assert(isFine regularTriangulation(A2, delaunayWeights A2));
+-- points on a line: no triangulation
+assert(regularTriangulation transpose matrix {{0,0},{1,1},{2,2}} === null);
+-- a complete fan, and invalid heights
+W := transpose matrix {{1,0},{1,1},{0,1},{-1,-1}};
+assert(max regularSimplicialFan(W, {1,1,1,1}) == {{0,1},{0,3},{1,2},{2,3}});
+assert(regularSimplicialFan(W, {-1,-1,-1,-1}) === null);
+-- star fans and star triangulations
+F := regularStarFan W;
+assert(max F == {{0,1},{0,3},{1,2},{2,3}});
+T := regularStarTriangulation W;
+assert(max T == {{0,1,4},{0,3,4},{1,2,4},{2,3,4}});
+assert(isStar T and starTriangulationToFan T === F and starFanToTriangulation F === T);
+-- errors
+assert(try (regularTriangulation(A, {0,1,0}); false) else true);
+assert(try (regularTriangulation(A, {0,1,0,"a"}); false) else true);
+assert(try (regularStarFan transpose matrix {{1,0},{0,1},{1,1}}; false) else true);  -- origin outside
+assert(try (regularStarFan transpose matrix {{1,0},{0,1},{-1,-1},{0,0}}; false) else true);  -- a zero column
 ///
 
 TEST /// -- regular triangulations from heights: each regular triangulation, fan, star fan comes from its heights
-if Core#"private dictionary"#?"rawRegularTriangulation" then (
-    -- point sets: all fine regular triangulations (topcom)
-    A := transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}};
-    for T in triangulations A do
-        assert(regularTriangulation(A, regularTriangulationWeights T) == T);
-    -- vector configurations: all fine regular simplicial fans
-    W := transpose matrix {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1}};
-    for F in simplicialFans W do
-        assert(regularSimplicialFan(W, regularTriangulationWeights F) == F);
-    -- star fans of the cube with the center of a face
-    C := transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}};
-    for F in starFans C do
-        assert(regularStarFan(C, regularTriangulationWeights F) == F);
-    )
+-- point sets: all fine regular triangulations (topcom)
+A := transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}};
+for T in triangulations A do
+    assert(regularTriangulation(A, regularTriangulationWeights T) == T);
+-- vector configurations: all fine regular simplicial fans
+W := transpose matrix {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1}};
+for F in simplicialFans W do
+    assert(regularSimplicialFan(W, regularTriangulationWeights F) == F);
+-- star fans of the cube with the center of a face
+C := transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}};
+for F in starFans C do
+    assert(regularStarFan(C, regularTriangulationWeights F) == F);
 ///
 
 TEST /// -- oneTriangulation, oneSimplicialFan: each case of the first step (heights, by the engine)
-if Core#"private dictionary"#?"rawRegularTriangulation" then (
-    -- good T: a fine regular triangulation
-    good := T -> T =!= null and isWellDefined T and isFine T and isRegularTriangulation T;
-    -- a point set, with a point inside and one on an edge
-    assert good oneTriangulation transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,1},{1,0}};
-    -- a pointed vector configuration, not on a hyperplane
-    assert good oneSimplicialFan transpose matrix {{1,0,0},{0,1,0},{0,0,1},{1,1,1},{2,1,1},{1,3,2}};
-    -- totally cyclic, with a column inside the convex hull (added by makeFine)
-    assert good oneSimplicialFan transpose matrix {{3,0},{0,3},{-3,-3},{1,1}};
-    -- the cube with the center of a face
-    assert good oneSimplicialFan transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}};
-    -- a cone containing a line, but not everything
-    assert good oneSimplicialFan transpose matrix {{1,0},{-1,0},{0,1},{1,1}};
-    -- two columns on the same ray: no fine one
-    D := transpose matrix {{1,0},{0,1},{2,0},{-1,-1}};
-    assert(oneSimplicialFan D === null);
-    T := oneSimplicialFan(D, Fine => false);
-    assert(isWellDefined T and isRegularTriangulation T);
-    )
+-- good T: a fine regular triangulation
+good := T -> T =!= null and isWellDefined T and isFine T and isRegularTriangulation T;
+-- a point set, with a point inside and one on an edge
+assert good oneTriangulation transpose matrix {{0,0},{2,0},{0,2},{2,2},{1,1},{1,0}};
+-- a pointed vector configuration, not on a hyperplane
+assert good oneSimplicialFan transpose matrix {{1,0,0},{0,1,0},{0,0,1},{1,1,1},{2,1,1},{1,3,2}};
+-- totally cyclic, with a column inside the convex hull (added by makeFine)
+assert good oneSimplicialFan transpose matrix {{3,0},{0,3},{-3,-3},{1,1}};
+-- the cube with the center of a face
+assert good oneSimplicialFan transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{1,0,0}};
+-- a cone containing a line, but not everything
+assert good oneSimplicialFan transpose matrix {{1,0},{-1,0},{0,1},{1,1}};
+-- two columns on the same ray: no fine one
+D := transpose matrix {{1,0},{0,1},{2,0},{-1,-1}};
+assert(oneSimplicialFan D === null);
+T := oneSimplicialFan(D, Fine => false);
+assert(isWellDefined T and isRegularTriangulation T);
 ///
 
 TEST /// -- delaunaySubdivision: the same cells as Polyhedra's regularSubdivision
 debug Triangulations  -- for regularSubdivisionCells, augment
-if Core#"private dictionary"#?"rawRegularTriangulation" then (
-    sq := transpose matrix flatten for i to 4 list for j to 4 list {i,j};
-    cube := transpose matrix flatten flatten for i to 2 list for j to 2 list for k to 2 list {i,j,k};
-    for A in {sq, cube} do
-        assert(delaunaySubdivision A == sort(regularSubdivision(A, delaunayWeights A) / sort));
-    B := transpose matrix {{0,0},{2,0},{1,0},{0,1},{2,1}};
-    assert(delaunaySubdivision B == sort(regularSubdivision(B, delaunayWeights B) / sort));
-    -- for other heights, a cell also contains the points on it that are not
-    -- vertices (Polyhedra's regularSubdivision gives only the vertices):
-    -- the point 2 is in the middle of an edge
-    assert(regularSubdivisionCells(augment B, matrix {{0,0,0,0,0}}) == {{0,1,2,3,4}});
-    assert(delaunaySubdivision transpose matrix {{0,0},{1,1},{2,2}} === null);
-    )
+sq := transpose matrix flatten for i to 4 list for j to 4 list {i,j};
+cube := transpose matrix flatten flatten for i to 2 list for j to 2 list for k to 2 list {i,j,k};
+for A in {sq, cube} do
+    assert(delaunaySubdivision A == sort(regularSubdivision(A, delaunayWeights A) / sort));
+B := transpose matrix {{0,0},{2,0},{1,0},{0,1},{2,1}};
+assert(delaunaySubdivision B == sort(regularSubdivision(B, delaunayWeights B) / sort));
+-- for other heights, a cell also contains the points on it that are not
+-- vertices (Polyhedra's regularSubdivision gives only the vertices):
+-- the point 2 is in the middle of an edge
+assert(regularSubdivisionCells(augment B, matrix {{0,0,0,0,0}}) == {{0,1,2,3,4}});
+assert(delaunaySubdivision transpose matrix {{0,0},{1,1},{2,2}} === null);
 ///
 
 TEST /// -- regular triangulations from heights: the incremental and subset algorithms agree
 debug Triangulations  -- for regularCells, augment
-if Core#"private dictionary"#?"rawRegularTriangulation" then (
-    setRandomSeed 7;
-    for trial from 1 to 40 do (
-        d := 2 + trial % 2;
-        A := random(ZZ^d, ZZ^8, Height => 3);
-        if # unique entries transpose A < 8 then continue;
-        h := random(ZZ^1, ZZ^8, Height => 3);
-        for M in {augment A, A} do
-            assert(regularCells(M, h, 0) === regularCells(M, h, 1)));
-    )
+setRandomSeed 7;
+for trial from 1 to 40 do (
+    d := 2 + trial % 2;
+    A := random(ZZ^d, ZZ^8, Height => 3);
+    if # unique entries transpose A < 8 then continue;
+    h := random(ZZ^1, ZZ^8, Height => 3);
+    for M in {augment A, A} do
+        assert(regularCells(M, h, 0) === regularCells(M, h, 1)));
 ///
 
 TEST /// -- legacy functions (kept for existing code): they still work and agree with the new ones.
@@ -7867,8 +7570,7 @@ viewHelp oo
 installPackage "Triangulations"
 restart
 check "Triangulations"
-
-
+viewHelp "Triangulations"
 
 ///  
   -- now let's see about the naive way of getting regular star triangulations 

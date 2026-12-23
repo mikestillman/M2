@@ -737,7 +737,7 @@ triangulations Matrix := List => opts -> A -> (
     if opts.Limit =!= infinity then (
         T0 := oneTriangulation(A, Homogenize => opts.Homogenize, Fine => opts.Fine);
         if T0 === null or opts.Limit < 1 then return {};
-        keep := if opts.RegularOnly then T -> isRegularTriangulation T else T -> true;
+        keep := if opts.RegularOnly then walkRegularity T0 else T -> true;
         return flipWalk(T0, opts.Fine, keep, opts.Limit));
     search := opts.ConnectedToRegular ?? (opts.RegularOnly and opts.Homogenize);
     topcomTestsRegularity := opts.RegularOnly and search;
@@ -952,7 +952,8 @@ starFans Matrix := List => opts -> A -> (
         if T0 === null or opts.Limit < 1 then return {};
         fs := facets/set;
         isStarFan := T -> all(max T, t -> any(fs, f -> isSubset(t, f)));
-        keep := T -> isStarFan T and (not opts.RegularOnly or isRegularTriangulation T);
+        isReg := if opts.RegularOnly then walkRegularity T0 else T -> true;
+        keep := T -> isStarFan T and isReg T;
         return flipWalk(T0, opts.Fine, keep, opts.Limit));
     A0 := A | matrix(ring A, toList(numRows A : {0}));  -- the origin is column n
     vecs := transpose entries A;
@@ -1838,6 +1839,21 @@ flipNeighbors Triangulation := List => opts -> T -> (
         )
     )
 
+-- walkRegularity T0: a function T -> isRegularTriangulation T, for the
+-- triangulations met along a walk on the flip graph from T0 (any
+-- triangulations of matrix T0, in fact).  It uses one live LP for all of them
+-- (regularityTracker): consecutive triangulations of a walk share most of
+-- their walls, so each test changes a few rows of the LP and starts from the
+-- previous solution (at 406 columns: 5-70 ms, instead of 0.5 s).  T0 is
+-- tested first, so that its wall table is known: then those of its flips are
+-- updated from it (see wallTable).  Without the engine's cone LP (older
+-- Macaulay2): isRegularTriangulation.
+walkRegularity = T0 -> (
+    if rawConeLP === null then return T -> isRegularTriangulation T;
+    R := regularityTracker matrix T0;
+    trackedRegularity(R, T0);
+    T -> first trackedRegularity(R, T))
+
 -- flipWalk(T0, fine, keep, limit): breadth-first search over the flip graph
 -- from T0, through the triangulations T with keep T (T0 is always kept); at
 -- most limit of them are returned.  fine: only support-preserving flips (see
@@ -1860,8 +1876,15 @@ flipWalk = (T0, fine, keep, limit) -> (
             T1 := flipTriangulation(cur, containing, c);
             if T1 === null or seen#?T1 then continue;
             seen#T1 = true;
-            if keep T1 then queue#(#queue) = T1;
+            if keep T1 then queue#(#queue) = T1
+            else (
+                -- T1 is not flipped further: do not keep cur's data alive
+                remove(T1.cache, "flipChange");
+                remove(T1.cache, "wallChange"));
             );
+        -- the flips of cur are made, and its neighbours have their wall
+        -- tables (if keep tests regularity): cur's is not needed any more
+        remove(cur.cache, "wallTable");
         if debugLevel > 0 then
             << "todo = " << (#queue - nextIdx) << " and #triang = " << #queue << endl;
         );
@@ -1905,8 +1928,10 @@ randomTriangulation = method(Options => {
         Homogenize => true})
 randomTriangulation Triangulation := Triangulation => opts -> T0 -> (
     fine := opts.Fine ?? isFine T0;
-    regular := opts.RegularOnly ?? isRegularTriangulation T0;
-    keep := if regular then T -> isRegularTriangulation T else T -> true;
+    -- one live LP for the regularity tests of the walk (walkRegularity)
+    isReg := if opts.RegularOnly === false then null else walkRegularity T0;
+    regular := opts.RegularOnly ?? isReg T0;
+    keep := if regular then isReg else T -> true;
     randomWalk(T0, fine, keep, opts.Steps)
     )
 randomTriangulation Matrix := Triangulation => opts -> A -> (
@@ -1944,8 +1969,9 @@ randomStarFan Triangulation := Triangulation => opts -> T0 -> (
     if not refinesFaceFan T0 then
         error "randomStarFan: expected a star fan (a fan refining the face fan of the convex hull of the columns)";
     fine := opts.Fine ?? isFine T0;
-    regular := opts.RegularOnly ?? isRegularTriangulation T0;
-    keep := T -> refinesFaceFan T and (not regular or isRegularTriangulation T);
+    isReg := if opts.RegularOnly === false then null else walkRegularity T0;
+    regular := opts.RegularOnly ?? isReg T0;
+    keep := T -> refinesFaceFan T and (not regular or isReg T);
     randomWalk(T0, fine, keep, opts.Steps)
     )
 
@@ -2030,8 +2056,11 @@ flipGraph Triangulation := HashTable => opts -> T0 -> (
     -- non-regular under RegularOnly => true), so we don't re-test it.
     -- Edges are recorded once per undirected pair, when discovered from the
     -- lower-indexed endpoint (j > i guard skips back-edges to already-processed nodes).
-    -- Strategy selects the regularity test (see isRegularTriangulation).
-    isReg := T -> isRegularTriangulation(T, Strategy => opts.Strategy);
+    -- Strategy selects the regularity test (see isRegularTriangulation); with
+    -- Engine, one live LP for all the tests (walkRegularity).
+    isReg := if not opts.RegularOnly then null
+        else if opts.Strategy === Engine then walkRegularity T0
+        else T -> isRegularTriangulation(T, Strategy => opts.Strategy);
     index := new MutableHashTable;
     index#T0 = 0;
     queue := new MutableList from {T0};
@@ -2228,7 +2257,8 @@ regularFineTriangulation Matrix := Triangulation => opts -> (A) ->
 -- known (rare, large) phenomenon worth reporting.
 regularFineTriangulation Triangulation := Triangulation => opts -> T0 -> (
     T := makeFine T0;
-    if isRegularTriangulation T then return T;
+    isReg := walkRegularity T;  -- one live LP for the search
+    if isReg T then return T;
     seen := new MutableHashTable;
     seen#T = true;
     queue := new MutableList from {T};
@@ -2240,7 +2270,7 @@ regularFineTriangulation Triangulation := Triangulation => opts -> T0 -> (
             T1 := cT1#1;
             if seen#?T1 then continue;
             seen#T1 = true;
-            if isRegularTriangulation T1 then return T1;
+            if isReg T1 then return T1;
             queue#(#queue) = T1;
             );
         );
@@ -2281,8 +2311,9 @@ generateTriangulations = method(Options => {
         Homogenize => null,  -- Matrix form: null means true; (A, tri): see triangulation
         Strategy => Engine})
 generateTriangulations Triangulation := opts -> T0 -> (
-    keep := if opts.RegularOnly then T -> isRegularTriangulation(T, Strategy => opts.Strategy)
-            else T -> true;
+    keep := if not opts.RegularOnly then T -> true
+            else if opts.Strategy === Engine then walkRegularity T0
+            else T -> isRegularTriangulation(T, Strategy => opts.Strategy);
     flipWalk(T0, opts.Fine, keep, opts.Limit)
     )
 generateTriangulations Matrix := opts -> A -> (

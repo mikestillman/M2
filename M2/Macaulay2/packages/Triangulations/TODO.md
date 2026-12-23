@@ -1,5 +1,33 @@
 # Triangulations package: TODO
 
+**QQ input: convert once (2026-12-22, decided: keep QQ input).**  Configurations
+over QQ stay supported (released on stable).  Later refactor: one cached
+integer version per configuration (point set: scaled as a whole; vector
+configuration: each column by its own positive integer; cones: each row),
+made once at the boundary like A.cache#"augmented"; all internal code
+(circuits, walls, LPs, engine calls) over ZZ only; matrix T still the user's
+matrix.  Replaces the scattered conversions: integerRows, integralConfiguration,
+the row scaling in wallMatrixN, the denominators in wallRows, x * 1_QQ in
+circuitOf.
+
+**StringTorics follow-ups (2026-12-22), after Triangulations uses EnginePolyhedra.**
+Triangulations now exports EnginePolyhedra and no longer has its own cone LP;
+cones everywhere are {x : Z x >= 0}, with interior {x : Z x > 0}.
+In ~/src/stringtorics:
+(1) `twoFaceSearch` (StringTorics/TwoFaceEquivalence.m2): coneLP, addRows,
+deleteRows, interiorPoint -> engineConeLP, engineAddRows, engineDeleteRows,
+engineInteriorPoint (same answers, certificates keyed by row id); also its
+comments ("Triangulations' coneLP").  This is broken until done.
+(2) MyPolyhedra's `coneInteriorLatticePoint` (exported by StringTorics;
+A x < 0, heft vectors; uses the old rawConeInteriorPoint and its own
+cilpExactCertificate): replace by engineConeLatticeInteriorPoint(-A), or
+switch its callers (findHeft etc.) to the Z x >= 0 convention; decide
+whether StringTorics should keep exporting it.
+(3) Check other uses of rawConeInteriorPoint in StringTorics (imported in
+StringTorics.m2) and of Triangulations internals that were removed or renamed
+(coneInteriorLatticePoint -> engineConeLatticeInteriorPoint;
+coneInteriorLatticePoints -> subconeInteriorPoints).
+
 **Legacy functions (2026-12-08).**  Released on `stable` and kept for
 compatibility (StringTorics uses some), but not for new code:
 allTriangulations -> triangulations / simplicialFans;

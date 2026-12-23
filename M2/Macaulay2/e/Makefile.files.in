@@ -14,6 +14,9 @@ INTERFACE = \
 	cytools/lattice_points \
 	cytools/lattice-points-normaliz \
 	cytools/cone-interior-point \
+	polyhedra/cone-lp \
+	polyhedra/regular-triangulation \
+	polyhedra/zz-matrix-conversions \
 	BasicPoly \
 	BasicPolyList \
 	BasicPolyListParser \
@@ -192,6 +195,8 @@ COMMANDS = \
 	engine \
 	interface/aring \
 	interface/cone \
+	interface/polyhedra \
+	polyhedra/regular-triangulation-incremental \
 	interface/cra \
 	interface/factory \
 	interface/flint \
@@ -228,6 +233,7 @@ NAMES_H = \
 	hash \
 	m2tbb \
 	monomials/ExponentVector \
+	polyhedra/regular-triangulation-detail \
 	resolutions/res-a0-pair \
 	style \
 	util

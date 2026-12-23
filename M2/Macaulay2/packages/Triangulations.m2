@@ -129,19 +129,19 @@ Chirotope == Chirotope := Boolean => (C, D) -> toString C === toString D
 ---- end of Chirotope code --------------------------------
 
 ------------------------------------------------------------------------
--- Cone LPs: is the open cone {x in RR^n : A x < 0} nonempty?  The linear
--- programs are in the package EnginePolyhedra (ConeLPComputation, for cones
--- whose rows change, and engineConeLatticeInteriorPoint, for one cone), with
--- the convention Z x > 0 (so Z = -A).
---   coneInteriorLatticePoint A: one cone, A x < 0 (not exported).
--- coneInteriorLatticePoint is a copy of the one in StringTorics/MyPolyhedra
--- (with the old engine LP); keep the two in step until StringTorics uses
--- this one.
+-- Cones.  A cone is given by an integer matrix Z, as C = {x : Z x >= 0}
+-- (each row z an inequality z . x >= 0), as in EnginePolyhedra.  Its
+-- interior, as computed there, is {x : Z x > 0}; this depends on Z, not just
+-- on the set C: a zero row makes it empty.  The linear programs deciding
+-- whether it is nonempty are in EnginePolyhedra: ConeLPComputation (for
+-- cones whose rows change) and engineConeLatticeInteriorPoint (one cone),
+-- with exact answers {true, w}, {false, y}, or {null, r} (a numerical
+-- failure).
 ------------------------------------------------------------------------
 
 -- integerRows(A, fn): A over ZZ, or each row of A (over QQ) multiplied by a
 -- positive integer that clears its denominators; this does not change the
--- cone {x : A x > 0}, or {x : A x < 0}.
+-- cone {x : A x >= 0}, or its interior.
 integerRows := (A, fn) -> (
     R := ring A;
     if R === ZZ then A
@@ -150,39 +150,15 @@ integerRows := (A, fn) -> (
                 apply(r, a -> lift(d*a, ZZ)))))
     else error(fn | ": expected a matrix over ZZ or QQ"))
 
--- coneInteriorLatticePoint A
---   A: m x n matrix over ZZ (or QQ); each ROW is an inequality A_i x <= 0
---     of the cone C = {x in RR^n | A x <= 0}.
---   Decides whether C is strictly feasible, i.e. whether there is x with
---   A x < 0 in every row (equivalently: C is full dimensional and A has no
---   zero row).  "Interior" here always means this: it depends on A, not just
---   on the set C.  E.g. for n = 0 and m > 0 the answer is false, although
---   C = RR^0 is open in RR^0.
---   Uses engineConeLatticeInteriorPoint(-A) (an LP via glpk in the engine,
---   with exact answers).
---   Returns one of
---     {true,  v}  v in ZZ^n (a list), A v < 0 in every row.  If m > 0, then
---                 gcd(v) = 1; if m = 0, then v = 0 (and v = {} if n = 0).
---     {false, y}  y in ZZ^m (a list), y >= 0, y != 0, y^T A = 0 (Gordan
---                 certificate: no x has A x < 0).
---     {null,  r}  the LP's floating answer could not be made exact;
---                 r is (status, t, w, x, y), the engine's answer.
---   Only {true,_} and {false,_} are certified; {null,_} is a numerical failure.
--- For heft vectors: if degs are the degrees (a list of lists), then
---   coneInteriorLatticePoint matrix degs = {true, v} means -v is a heft vector.
-coneInteriorLatticePoint = method()
-coneInteriorLatticePoint Matrix := List => A ->
-    engineConeLatticeInteriorPoint(- integerRows(A, "coneInteriorLatticePoint"))
-
--- coneInteriorLatticePoints(A, rowLists): coneInteriorLatticePoint(A^S) for
--- each list S of row numbers in rowLists (a List of the answers).  The
--- certificates {false, y} are shared: if y >= 0, y A^C = 0 with support C,
--- then A^S x < 0 has no solution whenever C is a subset of S, and no linear
--- program is needed (for the triangulations of one configuration, most
--- non-regular ones are settled this way).  The y returned for S is indexed
--- like S, as for coneInteriorLatticePoint(A^S).
-coneInteriorLatticePoints = method()
-coneInteriorLatticePoints(Matrix, List) := List => (A, rowLists) -> (
+-- subconeInteriorPoints(Z, rowLists): engineConeLatticeInteriorPoint(Z^S)
+-- for each list S of row numbers in rowLists (a List of the answers).  Z is
+-- over ZZ.  The certificates {false, y} are shared: if y >= 0, y Z^C = 0 with
+-- support C, then the interior of {x : Z^S x >= 0} is empty whenever C is a
+-- subset of S, and no linear program is needed (for the triangulations of
+-- one configuration, most non-regular ones are settled this way).  The y
+-- returned for S is indexed like S, as for engineConeLatticeInteriorPoint(Z^S).
+subconeInteriorPoints = method()
+subconeInteriorPoints(Matrix, List) := List => (Z, rowLists) -> (
     certs := new MutableHashTable;  -- i => list of (C, yC), with i = max C
     for S in rowLists list (
         inS := set S;
@@ -194,7 +170,7 @@ coneInteriorLatticePoints(Matrix, List) := List => (A, rowLists) -> (
             yC := hashTable apply(#(known#0), k -> known#0#k => known#1#k);
             {false, apply(S, i -> yC#i ?? 0)})
         else (
-            r := coneInteriorLatticePoint A^S;
+            r := engineConeLatticeInteriorPoint Z^S;
             if r#0 === false then (
                 pos := positions(r#1, y -> y > 0);
                 C := S_pos;
@@ -202,7 +178,6 @@ coneInteriorLatticePoints(Matrix, List) := List => (A, rowLists) -> (
                 certs#m = append(certs#m ?? {}, (C, (r#1)_pos)));
             r))
     )
--- end of coneInteriorLatticePoint code --------------------------------
 
 -- Where to put this? This is really the homogenize...
 augment = method()
@@ -410,9 +385,9 @@ isWellDefined Triangulation := Boolean => T -> wellDefinedTriangulation(matrix T
 
 
 -- Regularity with Strategy => Engine.  T is regular iff some height vector w
--- has z . w > 0 for every row z of wallCircuits T, i.e. iff the open
--- secondary cone is nonempty.  coneInteriorLatticePoint decides this, with an
--- exact certificate either way.  If it cannot certify an answer (a numerical
+-- has z . w > 0 for every row z of wallCircuits T, i.e. iff the interior of
+-- the secondary cone is nonempty.  engineConeLatticeInteriorPoint decides
+-- this, with an exact certificate either way.  If it cannot certify an answer (a numerical
 -- failure), we warn and use topcom instead.
 --
 -- Coordinates.  We use no change of coordinates (no GaleDual): let B
@@ -426,12 +401,12 @@ isWellDefined Triangulation := Boolean => T -> wellDefinedTriangulation(matrix T
 -- secondaryCone gives the same answer, but is much slower for large
 -- configurations.)
 
--- engineRegularity T: the result of coneInteriorLatticePoint, a List
+-- engineRegularity T: the result of engineConeLatticeInteriorPoint, a List
 -- {true, w}, {false, y} or {null, r}; warns on {null, r}.  If T is regular,
 -- w is a height vector (one entry per column) inducing T.
 engineRegularity = method()
 engineRegularity Triangulation := List => T -> (
-    r := certifiedConePoint(- wallMatrixN T);
+    r := certifiedConePoint wallMatrixN T;
     if r#0 =!= true then return r;
     -- r#1 is indexed by N = wallColumnsN T: put 0 on the first simplex B
     N := wallColumnsN T;
@@ -439,11 +414,11 @@ engineRegularity Triangulation := List => T -> (
     scan(#N, k -> w#(N#k) = r#1#k);
     {true, toList w})
 
--- certifiedConePoint A: coneInteriorLatticePoint A, warning if it gave no
--- certified answer (the callers then use topcom).
+-- certifiedConePoint Z: engineConeLatticeInteriorPoint Z (Z over ZZ),
+-- warning if it gave no certified answer (the callers then use topcom).
 certifiedConePoint = method()
-certifiedConePoint Matrix := List => A -> (
-    r := coneInteriorLatticePoint A;
+certifiedConePoint Matrix := List => Z -> (
+    r := engineConeLatticeInteriorPoint Z;
     if r#0 === null then
         printerr "warning: regularity: the linear program gave no certified answer; using topcom instead";
     r)
@@ -772,7 +747,8 @@ oneRegularTriangulationCells = method()
 oneRegularTriangulationCells(Matrix, Boolean) := List => (M, isPointSet) -> (
     n := numColumns M;
     u := if isPointSet then append(toList(numRows M - 1 : 0), 1) else (
-        p := coneInteriorLatticePoint(-(transpose M));
+        -- u with u . v > 0 for every column v of M (M may be over QQ)
+        p := engineConeLatticeInteriorPoint integerRows(transpose M, "oneTriangulation");
         if p#0 === true then p#1 else null);
     if u =!= null then (
         -- pointed
@@ -1501,13 +1477,13 @@ wallRows(Matrix, List) := Sequence => (M, tris) -> (
 -- regularities Ts: isRegularTriangulation for each of the triangulations Ts
 -- (a list of Booleans), for triangulations of one configuration: the walls
 -- are shared (wallRows), and so are the certificates of non-regularity
--- (coneInteriorLatticePoints).  Much faster than testing them one at a time
+-- (subconeInteriorPoints).  Much faster than testing them one at a time
 -- (h11 = 6, 5196 fine fans: 1.7 s instead of 4 s).
 regularities = method()
 regularities List := List => Ts -> (
     if #Ts == 0 then return {};
     (G, rowLists) := wallRows(matrix first Ts, Ts/max);
-    rs := coneInteriorLatticePoints(- G, rowLists);
+    rs := subconeInteriorPoints(G, rowLists);
     for i from 0 to #Ts - 1 list (
         r := rs#i;
         if r#0 =!= null then r#0
@@ -2213,7 +2189,12 @@ doc ///
   Description
     Text
       This package generates and manipulates triangulations of point or vector configurations,
-      where the points or vectors all have {\bf integer} entries.
+      where the points or vectors have integer or rational entries (a
+      matrix over @TO ZZ@ or @TO QQ@).
+    Text
+      Loading this package also loads @TO "EnginePolyhedra::EnginePolyhedra"@,
+      which computes regular triangulations from heights, and the linear
+      programs that decide whether a triangulation is regular.
     Text
       @SUBSECTION "Data of a triangulation"@
     Text
@@ -2298,12 +2279,6 @@ doc ///
           TO (secondaryFan, Triangulation),
           TO (secondaryCone, Triangulation),
           TO (wallCircuits, Triangulation)
-          }@
-    Text
-      @SUBSECTION "Linear programs for cones"@
-    Text
-      @UL {
-          TO "EnginePolyhedra::ConeLPComputation"
           }@
     Text
       @SUBSECTION "Volumes and GKZ vectors"@
@@ -6074,7 +6049,6 @@ TEST ///
 -- secondaryFan and the engine/topcom Strategy switch produce identical
 -- flipGraph data on a small example.  Cones are full-dim (we asked for
 -- regular triangulations only) and live in the same Q-coords.
-debug Triangulations -- coneInteriorLatticePoint is not exported
 A = transpose matrix {{0,3},{0,1},{-1,-1},{1,-1},{-4,-2},{4,-2}}
 Feng = secondaryFan(A, Strategy => Engine)
 Ftc  = secondaryFan(A, Strategy => Topcom)
@@ -6085,7 +6059,7 @@ assert(Feng.GaleDual == Ftc.GaleDual)
 nQ = numrows Feng.GaleDual
 assert all(Feng.Cones, M -> numcols M == nQ)
 -- Every cone is full-dim (interior point exists).
-assert all(Feng.Cones, M -> (coneInteriorLatticePoint(-M))#0 === true)
+assert all(Feng.Cones, M -> (engineConeLatticeInteriorPoint M)#0 === true)
 -- Each edge connects two adjacent (different) triangulations.
 assert all(Feng.Edges, e -> e#0 != e#1 and e#0 < # Feng.Triangulations and e#1 < # Feng.Triangulations)
 
@@ -6098,14 +6072,14 @@ assert(set(Ffine.Triangulations/max) === regularTris true)
 assert(#Ffine.Triangulations < #Ftc.Triangulations)
 
 -- The full fan is complete with no overlaps: each weight vector lies in some
--- closed cone, and in at most one open cone.  (Points are in Q-coordinates.)
+-- cone, and in the interior of at most one.  (Points are in Q-coordinates.)
 Q = Ftc.GaleDual
-inClosed = (M, t) -> all(flatten entries (M * t), x -> x >= 0)
-inOpen = (M, t) -> all(flatten entries (M * t), x -> x > 0)
+inCone = (M, t) -> all(flatten entries (M * t), x -> x >= 0)
+strictlyInside = (M, t) -> all(flatten entries (M * t), x -> x > 0)
 setRandomSeed 0
 weights = for k from 1 to 50 list transpose matrix {for i from 1 to numcols A list random(-100, 100)}
-assert all(weights, w -> any(Ftc.Cones, M -> inClosed(M, Q * w)))
-assert all(weights, w -> number(Ftc.Cones, M -> inOpen(M, Q * w)) <= 1)
+assert all(weights, w -> any(Ftc.Cones, M -> inCone(M, Q * w)))
+assert all(weights, w -> number(Ftc.Cones, M -> strictlyInside(M, Q * w)) <= 1)
 ///
 
 TEST /// -- secondaryFan of a complete fan (Homogenize => false), and starts that are errors.
@@ -6119,8 +6093,8 @@ TEST /// -- secondaryFan of a complete fan (Homogenize => false), and starts tha
   assert(#Ff.Triangulations == 10)
   assert(set(Ff.Triangulations/max) === set((simplicialFans F7)/max))
   -- The support is the cone spanned by the columns of Q: a point Q * lambda
-  -- (lambda > 0, random, so not on a wall) is in exactly one open cone, and a
-  -- point -Q * lambda is in no closed cone.
+  -- (lambda > 0, random, so not on a wall) is in the interior of exactly one
+  -- cone, and a point -Q * lambda is in no cone.
   Q = F.GaleDual
   setRandomSeed 1
   inside = for k to 49 list Q * transpose matrix {for i to 6 list random(1, 10^9)}
@@ -6434,11 +6408,10 @@ TEST /// -- isWellDefined: topcom-free, uniform over all configuration types.
 restart
 needsPackage "Triangulations"
 *-
-TEST /// -- Strategy => Engine (coneInteriorLatticePoint) agrees with topcom.
-  debug Triangulations
+TEST /// -- Strategy => Engine (engineConeLatticeInteriorPoint) agrees with topcom.
   -- One variable: gcd {-1} is -1 in Macaulay2, which used to flip the sign.
-  assert(coneInteriorLatticePoint matrix {{1}} == {true, {-1}})
-  assert(coneInteriorLatticePoint matrix {{-2}} == {true, {1}})
+  assert(engineConeLatticeInteriorPoint matrix {{-1}} == {true, {-1}})
+  assert(engineConeLatticeInteriorPoint matrix {{2}} == {true, {1}})
   -- inducesT(T, w): w is strictly inside the secondary cone of T.
   inducesT = (T, w) -> all(flatten entries (secondaryCone T * (galeDual T * transpose matrix {w})), x -> x > 0)
   -- Complete fan: all 19 triangulations of 7 rays in RR^4 (17 regular).
@@ -6470,9 +6443,8 @@ TEST /// -- Strategy => Engine agrees with topcom on triangulations that are not
   assert(number(#Ts, i -> not regE#i and not isFine Ts#i) == 4)
   -- secondaryCone with a GaleDual that is not a basis of the lattice of
   -- relations: 2Q gives the same answers (this used to be wrong)
-  debug Triangulations  -- for coneInteriorLatticePoint
   Q2 = 2 * galeDual matrix first Ts
-  assert(regE == Ts/(T -> (coneInteriorLatticePoint(- secondaryCone(T, GaleDual => Q2)))#0))
+  assert(regE == Ts/(T -> (engineConeLatticeInteriorPoint secondaryCone(T, GaleDual => Q2))#0))
   -- regularTriangulationWeights: integer heights orthogonal to the row space
   -- of the configuration, inducing T (strictly inside its secondary cone)
   M = matrix first Ts; Q = galeDual M;
@@ -6771,7 +6743,7 @@ TEST /// -- constructors no longer use topcom's fine triangulation; makeFine.
 restart
 needsPackage "Triangulations"
 *-
-TEST /// -- regularities, wallRows, coneInteriorLatticePoints: regularity of many triangulations at once.
+TEST /// -- regularities, wallRows, subconeInteriorPoints: regularity of many triangulations at once.
   debug Triangulations
   -- the same answers as isRegularTriangulation, one at a time
   agree = Ts -> regularities Ts === apply(Ts, T -> isRegularTriangulation T)
@@ -6785,12 +6757,12 @@ TEST /// -- regularities, wallRows, coneInteriorLatticePoints: regularity of man
   C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{0,0,0},{1,0,0}}
   assert agree triangulations(C, Fine => false, RegularOnly => false)
   assert(regularities {} == {})
-  -- the answers of coneInteriorLatticePoints are certified, also those from a shared certificate
+  -- the answers of subconeInteriorPoints are certified, also those from a shared certificate
   (G, rowLists) = wallRows(matrix first Ts, Ts/max)
-  rs = coneInteriorLatticePoints(- G, rowLists)
+  rs = subconeInteriorPoints(G, rowLists)
   assert all(#rs, i -> (
-          S := rowLists#i; r := rs#i; A := (- G)^S;
-          if r#0 then all(flatten entries(A * transpose matrix {r#1}), a -> a < 0)
+          S := rowLists#i; r := rs#i; A := G^S;
+          if r#0 then all(flatten entries(A * transpose matrix {r#1}), a -> a > 0)
           else all(r#1, y -> y >= 0) and any(r#1, y -> y > 0) and matrix {r#1} * A == 0))
 ///
 
@@ -7198,23 +7170,6 @@ walk(oneSimplicialFan(C, Fine => false), 100, false, null);
 assert(counts#true > 300 and counts#false > 30);
 ///
 
-TEST /// -- coneInteriorLatticePoint (A x < 0; the linear programs are tested in EnginePolyhedra)
-debug Triangulations -- for coneInteriorLatticePoint
--- edge cases
-assert(coneInteriorLatticePoint map(ZZ^0, ZZ^3, 0) == {true, {0,0,0}});
-assert(coneInteriorLatticePoint map(ZZ^2, ZZ^0, 0) == {false, {1,0}});
-assert(coneInteriorLatticePoint matrix {{1,0},{-1,0},{0,1}} == {false, {1,1,0}});
--- the sign convention: A x < 0
-assert(coneInteriorLatticePoint matrix {{1}} == {true, {-1}});
--- rows over QQ are scaled to integers
-A = matrix {{1/2, -1/3}, {-1/5, 1/7}};
-r = coneInteriorLatticePoint A;
-assert(r#0 === true and all(flatten entries(A * transpose matrix {r#1}), x -> x < 0));
--- (the certificate is for the scaled rows {1,0}, {-1,0})
-assert(coneInteriorLatticePoint matrix {{1/2, 0}, {-1/3, 0}} == {false, {1, 1}});
-assert(try (coneInteriorLatticePoint matrix {{1.5, 2}}; false) else true);
-///
-
 TEST /// -- regularTriangulation, regularSimplicialFan, regularStarFan (from heights, by the engine)
 -- the square: the index tie-break, heights, two levels, rational heights
 A := transpose matrix {{0,0},{1,0},{0,1},{1,1}};
@@ -7520,7 +7475,7 @@ restart
   options secondaryCone
   secondaryCone T
   regularTriangulationWeights T
-  coneInteriorLatticePoint secondaryCone T
+  engineConeLatticeInteriorPoint secondaryCone T
 ///
 
 "TEST"

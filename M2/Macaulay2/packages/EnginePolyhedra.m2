@@ -260,7 +260,7 @@ doc ///
     (engineRegularTriangulation, Matrix)
     [engineRegularTriangulation, Strategy]
   Headline
-    the regular triangulation given by heights
+    the regular triangulation given by heights (with tiebreakers)
   Usage
     engineRegularTriangulation(V, h)
     engineRegularTriangulation(V, H)
@@ -269,16 +269,16 @@ doc ///
     V:Matrix
       over @TO ZZ@, of rank equal to its number of rows, whose columns
       are distinct; they are the points (in homogeneous coordinates) or vectors
-      of the configuration
+      of a configuration
     h:List
       of integers or rational numbers, one height for each column of $V$
     H:Matrix
       over @TO ZZ@ or @TO QQ@, with one column for each column of $V$, whose rows
       are height levels, compared in order
     Strategy=>String
-      {\tt "incremental"} (the default), a beneath-beyond algorithm, or
+      {\tt "incremental"}, a beneath-beyond algorithm, or
       {\tt "subset"}, which tests every subset of the columns of size the number
-      of rows of $V$ (slow; it is there as an independent check)
+      of rows of $V$ (slow; this is here as an independent check)
   Outputs
     :List
       the maximal cells, each a sorted list of 0-based column indices of $V$, in
@@ -335,15 +335,17 @@ doc ///
   Key
     ConeLPComputation
   Headline
-    a linear program for the interior of a cone, whose inequalities can change
+    a linear program for the interior of a rational cone, whose inequalities can change
   Description
     Text
       A cone LP decides whether the interior of the cone
       $C = \{x \in \RR^n : z \cdot x \ge 0 \text{ for every row } z\}$ is nonempty,
       for a list of integer rows $z$, and gives either an integer point of the
       interior, or a certificate that it is empty.  When no row is zero, the
-      interior of $C$ is $\{x : z \cdot x > 0 \text{ for every row } z\}$ (a zero row is treated as the strict inequality $0 \cdot x > 0$, so the
-      interior counts as empty; this matters only for zero rows).  A cone LP has a fixed number $n \ge 0$ of
+      interior of $C$ is $\{x : z \cdot x > 0 \text{ for every row } z\}$
+      (a zero row is treated as the strict inequality $0 \cdot x > 0$, so the
+      interior counts as empty; this matters only for zero rows).  A cone LP has
+      a fixed number $n \ge 0$ of
       {\em variables}, the coordinates of $x = (x_1, \ldots, x_n)$: every row $z$ is
       an integer vector of length $n$ (a row of a matrix with $n$ columns), and the
       cone lies in $\RR^n$.  The number of variables is set when the cone LP is
@@ -428,6 +430,8 @@ doc ///
   SeeAlso
     ConeLPComputation
     engineAddRows
+    engineDeleteRows
+    engineInteriorPoint
 ///
 
 doc ///

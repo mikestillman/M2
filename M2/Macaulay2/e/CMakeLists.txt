@@ -49,6 +49,7 @@ set(HFILES
 
 # these files are include only.
 set(HPPONLYFILES
+  polyhedra/regular-triangulation-detail.hpp
   MemoryBlock.hpp
   NCAlgebras/Range.hpp
   basic-rings/vector-arithmetic.hpp
@@ -119,6 +120,9 @@ set(CPPONLYFILES
   interface/cra.h
   interface/cone.cpp
   interface/cone.h
+  interface/polyhedra.cpp
+  interface/polyhedra.h
+  polyhedra/regular-triangulation-incremental.cpp
   interface/factory.cpp
   interface/factory.h
   interface/flint.cpp
@@ -162,6 +166,9 @@ set(SRCLIST
   cytools/lattice_points
   cytools/lattice-points-normaliz
   cytools/cone-interior-point
+  polyhedra/cone-lp
+  polyhedra/regular-triangulation
+  polyhedra/zz-matrix-conversions
   BasicPoly
   BasicPolyList
   BasicPolyListParser
@@ -503,6 +510,8 @@ if(BUILD_TESTING)
     unit-tests/MatrixIOTest.cpp
     unit-tests/fromStream.cpp
     unit-tests/LatticePointsTest.cpp
+    unit-tests/RegularTriangulationTest.cpp
+    unit-tests/ConeLPTest.cpp
     unit-tests/testMain.cpp # not needed, except for GC_INIT
 
     unit-tests/OverflowTest.cpp

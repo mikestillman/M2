@@ -49,7 +49,9 @@ UNITTEST_CCFILES := \
     OverflowTest \
     BRP-test \
     BasicPolyListParserTest \
-    LatticePointsTest
+    LatticePointsTest \
+    RegularTriangulationTest \
+    ConeLPTest
 
 UNITTEST_TARGET := M2-unit-tests
 

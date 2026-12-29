@@ -150,16 +150,18 @@ integerRows := (A, fn) -> (
                 apply(r, a -> lift(d*a, ZZ)))))
     else error(fn | ": expected a matrix over ZZ or QQ"))
 
--- subconeInteriorPoints(Z, rowLists): engineConeLatticeInteriorPoint(Z^S)
+-- subconeInteriorPoints(Z, rowLists): engineConeInteriorLatticePoint(Z^S)
 -- for each list S of row numbers in rowLists (a List of the answers).  Z is
 -- over ZZ.  The certificates {false, y} are shared: if y >= 0, y Z^C = 0 with
 -- support C, then the interior of {x : Z^S x >= 0} is empty whenever C is a
 -- subset of S, and no linear program is needed (for the triangulations of
 -- one configuration, most non-regular ones are settled this way).  The y
--- returned for S is indexed like S, as for engineConeLatticeInteriorPoint(Z^S).
+-- returned for S is a hash table keyed by position in S (only the positive
+-- multipliers), as for engineConeInteriorLatticePoint(Z^S).
 subconeInteriorPoints = method()
 subconeInteriorPoints(Matrix, List) := List => (Z, rowLists) -> (
-    certs := new MutableHashTable;  -- i => list of (C, yC), with i = max C
+    -- i => list of (C, yC), with i = max C, yC keyed by row number of Z
+    certs := new MutableHashTable;
     for S in rowLists list (
         inS := set S;
         known := for i in S do (
@@ -167,15 +169,15 @@ subconeInteriorPoints(Matrix, List) := List => (Z, rowLists) -> (
                 c := for cy in certs#i do if isSubset(cy#0, inS) then break cy;
                 if c =!= null then break c));
         if known =!= null then (
-            yC := hashTable apply(#(known#0), k -> known#0#k => known#1#k);
-            {false, apply(S, i -> yC#i ?? 0)})
+            posInS := hashTable apply(#S, k -> S#k => k);
+            {false, hashTable apply(pairs known#1, (i, c) -> posInS#i => c)})
         else (
-            r := engineConeLatticeInteriorPoint Z^S;
+            r := engineConeInteriorLatticePoint Z^S;
             if r#0 === false then (
-                pos := positions(r#1, y -> y > 0);
-                C := S_pos;
+                C := apply(keys r#1, k -> S#k);
                 m := max C;
-                certs#m = append(certs#m ?? {}, (C, (r#1)_pos)));
+                certs#m = append(certs#m ?? {},
+                    (C, hashTable apply(pairs r#1, (k, c) -> S#k => c))));
             r))
     )
 
@@ -418,7 +420,7 @@ engineRegularity Triangulation := List => T -> (
 -- warning if it gave no certified answer (the callers then use topcom).
 certifiedConePoint = method()
 certifiedConePoint Matrix := List => Z -> (
-    r := engineConeLatticeInteriorPoint Z;
+    r := engineConeInteriorLatticePoint Z;
     if r#0 === null then
         printerr "warning: regularity: the linear program gave no certified answer; using topcom instead";
     r)
@@ -748,7 +750,7 @@ oneRegularTriangulationCells(Matrix, Boolean) := List => (M, isPointSet) -> (
     n := numColumns M;
     u := if isPointSet then append(toList(numRows M - 1 : 0), 1) else (
         -- u with u . v > 0 for every column v of M (M may be over QQ)
-        p := engineConeLatticeInteriorPoint integerRows(transpose M, "oneTriangulation");
+        p := engineConeInteriorLatticePoint integerRows(transpose M, "oneTriangulation");
         if p#0 === true then p#1 else null);
     if u =!= null then (
         -- pointed
@@ -1431,7 +1433,7 @@ trackedRegularity(MutableHashTable, Triangulation) := List => (R, T) -> (
         ids := engineAddRows(C, integerRows(matrix apply(added, k -> W#k#1), "trackedRegularity"));
         scan(#added, i -> (rows#(added#i) = ids#i; R#"keys"#(ids#i) = added#i)));
     R#"tests" = R#"tests" + 1;
-    r := engineInteriorPoint C;
+    r := engineConeInteriorLatticePoint C;
     T.cache#"trackedRegularity" = (
         if r#0 === true then r
         else if r#0 === false then {false, hashTable apply(pairs r#1, (i, c) -> R#"keys"#i => c)}
@@ -6059,7 +6061,7 @@ assert(Feng.GaleDual == Ftc.GaleDual)
 nQ = numrows Feng.GaleDual
 assert all(Feng.Cones, M -> numcols M == nQ)
 -- Every cone is full-dim (interior point exists).
-assert all(Feng.Cones, M -> (engineConeLatticeInteriorPoint M)#0 === true)
+assert all(Feng.Cones, M -> (engineConeInteriorLatticePoint M)#0 === true)
 -- Each edge connects two adjacent (different) triangulations.
 assert all(Feng.Edges, e -> e#0 != e#1 and e#0 < # Feng.Triangulations and e#1 < # Feng.Triangulations)
 
@@ -6408,10 +6410,10 @@ TEST /// -- isWellDefined: topcom-free, uniform over all configuration types.
 restart
 needsPackage "Triangulations"
 *-
-TEST /// -- Strategy => Engine (engineConeLatticeInteriorPoint) agrees with topcom.
+TEST /// -- Strategy => Engine (engineConeInteriorLatticePoint) agrees with topcom.
   -- One variable: gcd {-1} is -1 in Macaulay2, which used to flip the sign.
-  assert(engineConeLatticeInteriorPoint matrix {{-1}} == {true, {-1}})
-  assert(engineConeLatticeInteriorPoint matrix {{2}} == {true, {1}})
+  assert(engineConeInteriorLatticePoint matrix {{-1}} == {true, {-1}})
+  assert(engineConeInteriorLatticePoint matrix {{2}} == {true, {1}})
   -- inducesT(T, w): w is strictly inside the secondary cone of T.
   inducesT = (T, w) -> all(flatten entries (secondaryCone T * (galeDual T * transpose matrix {w})), x -> x > 0)
   -- Complete fan: all 19 triangulations of 7 rays in RR^4 (17 regular).
@@ -6444,7 +6446,7 @@ TEST /// -- Strategy => Engine agrees with topcom on triangulations that are not
   -- secondaryCone with a GaleDual that is not a basis of the lattice of
   -- relations: 2Q gives the same answers (this used to be wrong)
   Q2 = 2 * galeDual matrix first Ts
-  assert(regE == Ts/(T -> (engineConeLatticeInteriorPoint secondaryCone(T, GaleDual => Q2))#0))
+  assert(regE == Ts/(T -> (engineConeInteriorLatticePoint secondaryCone(T, GaleDual => Q2))#0))
   -- regularTriangulationWeights: integer heights orthogonal to the row space
   -- of the configuration, inducing T (strictly inside its secondary cone)
   M = matrix first Ts; Q = galeDual M;
@@ -6763,7 +6765,7 @@ TEST /// -- regularities, wallRows, subconeInteriorPoints: regularity of many tr
   assert all(#rs, i -> (
           S := rowLists#i; r := rs#i; A := G^S;
           if r#0 then all(flatten entries(A * transpose matrix {r#1}), a -> a > 0)
-          else all(r#1, y -> y >= 0) and any(r#1, y -> y > 0) and matrix {r#1} * A == 0))
+          else (y := r#1; #y > 0 and all(values y, c -> c > 0) and sum(keys y, k -> y#k * A^{k}) == 0)))
 ///
 
 TEST /// -- simplicialFans, oneSimplicialFan, starFans, oneStarFan.

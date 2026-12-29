@@ -298,8 +298,19 @@ doc ///
       ties, by the second level, and so on; remaining ties are broken by the
       column index, a column with a smaller index being lifted higher.  So the
       answer is always a triangulation, refining the regular subdivision given by
-      the first height level.  With no heights, it is the placing triangulation
-      for the order of the columns.
+      the first height level.  With no heights, the answer is the placing
+      triangulation for the columns in reverse order: the last column is placed
+      first, and column 0 last (a column placed later is lifted higher).
+    Text
+      For example, take the points $1, 0, 2$ on a line (columns 0, 1, 2).
+      Placing the last column first: $2$, then $0$, gives the segment $[0, 2]$,
+      and then $1$ is inside it, so column 0 is in no cell.  Placing in the
+      order of the columns would instead give @TT "{{0,1},{0,2}}"@.  For the
+      points $2, 0, 1$, placing $1$, then $0$, then $2$ gives the segments
+      $[0,1]$ and $[1,2]$, that is, the cells @TT "{1,2}"@ and @TT "{0,2}"@.
+    Example
+      engineRegularTriangulation matrix {{1,1,1}, {1,0,2}}
+      engineRegularTriangulation matrix {{1,1,1}, {2,0,1}}
     Text
       If the columns of $V$ lie on an affine hyperplane, as when they are points
       in homogeneous coordinates, the cells form a regular triangulation of their
@@ -698,6 +709,16 @@ TEST /// -- engineRegularTriangulation: small examples, options, errors
   assert(engineRegularTriangulation(V, {0,1/2,0,0}) == {{0,1,3},{0,2,3}});
   assert(engineRegularTriangulation(V, {0,0,0,0}) == engineRegularTriangulation V);
   assert(engineRegularTriangulation(V, {0,1,0,0}, Strategy => "subset") == {{0,1,3},{0,2,3}});
+  -- with no heights: the placing triangulation for the columns in reverse order.
+  -- Points 1, 0, 2: place 2, then 0, then 1, which is in no cell (placing in
+  -- column order would give {{0,1},{0,2}}).  Points 2, 0, 1: place 1, then 0,
+  -- then 2, giving the segments [0,1] and [1,2].
+  V3 = matrix {{1,1,1}, {1,0,2}};
+  assert(engineRegularTriangulation V3 == {{1,2}});
+  assert(engineRegularTriangulation(V3, Strategy => "subset") == {{1,2}});
+  V3rev = matrix {{1,1,1}, {2,0,1}};
+  assert(engineRegularTriangulation V3rev == {{0,2},{1,2}});
+  assert(engineRegularTriangulation(V3rev, Strategy => "subset") == {{0,2},{1,2}});
   -- a configuration over QQ is an error (rational heights are fine)
   assert(try (engineRegularTriangulation((1/3) * (V ** QQ), {0,1,0,0}); false) else true);
   -- not fine

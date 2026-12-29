@@ -21,9 +21,11 @@ export {
     "engineAddRows",
     "engineDeleteRows",
     "engineRowIds",
-    "engineInteriorPoint",
+    "engineConeInteriorLatticePoint",
     "engineIsInterior",
     "engineConeLPStats",
+    -- old names of engineConeInteriorLatticePoint, deprecated
+    "engineInteriorPoint",
     "engineConeLatticeInteriorPoint"
     }
 
@@ -181,8 +183,8 @@ engineRowIds ConeLPComputation := List => C -> rawConeLPRowIds raw C
 
 matrix ConeLPComputation := Matrix => opts -> C -> map(ZZ, rawConeLPRows raw C)
 
-engineInteriorPoint = method()
-engineInteriorPoint ConeLPComputation := List => C -> (
+engineConeInteriorLatticePoint = method()
+engineConeInteriorLatticePoint ConeLPComputation := List => C -> (
     rawStartComputation raw C;
     r := rawConeLPResult raw C;
     if r#0 == 0 then {true, r#2}
@@ -205,8 +207,7 @@ engineConeLPStats ConeLPComputation := HashTable => C -> (
     s := rawConeLPStats raw C;
     hashTable {"solves" => s#0, "cold restarts" => s#1, "failures" => s#2})
 
-engineConeLatticeInteriorPoint = method()
-engineConeLatticeInteriorPoint Matrix := List => Z -> (
+engineConeInteriorLatticePoint Matrix := List => Z -> (
     checkZZ(Z, "the inequalities");
     r := rawConeLatticeInteriorPoint raw Z;
     if r#0 == 0 then {true, r#2}
@@ -214,6 +215,10 @@ engineConeLatticeInteriorPoint Matrix := List => Z -> (
         y := cilpExactCertificate(Z, r#4);
         if y === null then {null, r} else {false, y})
     else {null, r})
+
+-- old names, deprecated: remove once Triangulations and StringTorics use the new name
+engineInteriorPoint = engineConeInteriorLatticePoint
+engineConeLatticeInteriorPoint = engineConeInteriorLatticePoint
 
 ------------------------------------------------------------------------
 -- Documentation
@@ -237,7 +242,7 @@ doc ///
               vector configuration given by heights, computed exactly"},
           {TO ConeLPComputation, ": linear programs deciding whether the interior of a
               cone is nonempty, for a sequence of cones that differ in a few inequalities"},
-          {TO engineConeLatticeInteriorPoint, ": the same question for one cone"}
+          {TO (engineConeInteriorLatticePoint, Matrix), ": the same question for one cone"}
           }@
     Text
       Conventions: a configuration of points or vectors is given by the columns of a
@@ -362,8 +367,8 @@ doc ///
           {TO engineAddRows, ": adds rows; returns their ids"},
           {TO engineDeleteRows, ": deletes rows, by id"},
           {TO engineRowIds, " and ", TO (matrix, ConeLPComputation), ": the current rows"},
-          {TO engineInteriorPoint, ": solves: an integer point of the interior of the cone, or a
-              certificate that it is empty"},
+          {TO (engineConeInteriorLatticePoint, ConeLPComputation), ": solves: an integer
+              point of the interior of the cone, or a certificate that it is empty"},
           {TO engineIsInterior, ": whether a given integer vector is in the interior of the
               cone (no LP)"},
           {TO engineConeLPStats, ": the number of solves, cold restarts and failures"}
@@ -374,7 +379,7 @@ doc ///
     Example
       C = engineConeLP 2
       ids = engineAddRows(C, matrix {{1,0}, {0,1}, {1,1}})
-      engineInteriorPoint C
+      engineConeInteriorLatticePoint C
     Text
       Deleting the row $(0,1)$ and adding $(-1,0)$ makes the cone empty: the
       rows $(1,0)$ and $(-1,0)$ add up to 0.  The certificate is a hash table
@@ -382,14 +387,14 @@ doc ///
     Example
       engineDeleteRows(C, {ids#1})
       engineAddRows(C, matrix {{-1,0}})
-      engineInteriorPoint C
+      engineConeInteriorLatticePoint C
       engineRowIds C
       matrix C
     Text
       Deleting $(-1,0)$ again, the next solve starts from the previous one.
     Example
       engineDeleteRows(C, {3})
-      engineInteriorPoint C
+      engineConeInteriorLatticePoint C
       engineConeLPStats C
     Text
       The linear program maximizes $t$ subject to $z \cdot x - t \ge 0$ for every
@@ -397,9 +402,9 @@ doc ///
       multiple of $x/t$ is rounded to an integer vector, which is checked exactly.
       When $t = 0$, a certificate is computed exactly from the rows on which the
       dual solution is positive.  Only if one of these steps fails (this should be
-      rare) is the answer not exact; then @TO engineInteriorPoint@ says so.
+      rare) is the answer not exact; then @TO engineConeInteriorLatticePoint@ says so.
   SeeAlso
-    engineConeLatticeInteriorPoint
+    engineConeInteriorLatticePoint
     EnginePolyhedra
 ///
 
@@ -431,7 +436,7 @@ doc ///
     ConeLPComputation
     engineAddRows
     engineDeleteRows
-    engineInteriorPoint
+    engineConeInteriorLatticePoint
 ///
 
 doc ///
@@ -521,48 +526,6 @@ doc ///
 
 doc ///
   Key
-    engineInteriorPoint
-    (engineInteriorPoint, ConeLPComputation)
-  Headline
-    an integer point of the interior of the cone of a cone LP, or a certificate that it is empty
-  Usage
-    engineInteriorPoint C
-  Inputs
-    C:ConeLPComputation
-  Outputs
-    :List
-      {\tt \{true, w\}}, {\tt \{false, y\}} or {\tt \{null, r\}}, see below
-  Description
-    Text
-      This solves the linear program of $C$ for its current rows, starting from
-      the previous solve, and returns:
-    Text
-      @UL {
-          {TT "{true, w}", ": the interior is nonempty; ", TT "w", " is a list of
-              integers with ", TEX "$z \\cdot w > 0$", " for every row ",
-              TEX "$z$", " (checked exactly), with gcd 1 (", TT "w = 0",
-              " if there are no rows)"},
-          {TT "{false, y}", ": the interior is empty; ", TT "y", " is a hash
-              table from row ids to positive integers, with ",
-              TEX "$\\sum y_i z_i = 0$", " exactly (a certificate, by
-              Gordan's theorem)"},
-          {TT "{null, r}", ": the linear program's floating point answer
-              could not be made exact (this should be rare); ", TT "r",
-              " is the engine's answer ", TT "(status, t, w, x, y)"}
-          }@
-    Example
-      C = engineConeLP matrix {{1,0}, {0,1}};
-      engineInteriorPoint C
-      engineAddRows(C, matrix {{-1,-1}});
-      engineInteriorPoint C
-  SeeAlso
-    ConeLPComputation
-    engineIsInterior
-    engineConeLatticeInteriorPoint
-///
-
-doc ///
-  Key
     engineIsInterior
     (engineIsInterior, ConeLPComputation, List)
   Headline
@@ -588,7 +551,7 @@ doc ///
       engineIsInterior(C, {0,1})
   SeeAlso
     ConeLPComputation
-    engineInteriorPoint
+    engineConeInteriorLatticePoint
 ///
 
 doc ///
@@ -609,9 +572,9 @@ doc ///
   Description
     Example
       C = engineConeLP matrix {{1,0}, {0,1}};
-      engineInteriorPoint C;
+      engineConeInteriorLatticePoint C;
       engineAddRows(C, matrix {{1,-1}});
-      engineInteriorPoint C;
+      engineConeInteriorLatticePoint C;
       engineConeLPStats C
   SeeAlso
     ConeLPComputation
@@ -619,37 +582,73 @@ doc ///
 
 doc ///
   Key
-    engineConeLatticeInteriorPoint
-    (engineConeLatticeInteriorPoint, Matrix)
+    engineConeInteriorLatticePoint
+    (engineConeInteriorLatticePoint, Matrix)
+    (engineConeInteriorLatticePoint, ConeLPComputation)
   Headline
     an integer point of the interior of a cone, or a certificate that it is empty
   Usage
-    engineConeLatticeInteriorPoint Z
+    engineConeInteriorLatticePoint Z
+    engineConeInteriorLatticePoint C
   Inputs
     Z:Matrix
       over @TO ZZ@, whose rows $z$ give the cone $\{x : z \cdot x \ge 0\}$
+    C:ConeLPComputation
+      the cone is given by the current rows of $C$
   Outputs
     :List
-      {\tt \{true, w\}}, {\tt \{false, y\}} or {\tt \{null, r\}}
+      {\tt \{true, w\}}, {\tt \{false, y\}} or {\tt \{null, r\}}, see below
   Description
     Text
-      This is the answer of @TO engineInteriorPoint@ for
-      {\tt engineConeLP Z}, without keeping the computation, except that a
-      certificate {\tt y} is a list of nonnegative integers, one for each row of
-      $Z$, not all zero, with $y Z = 0$.
+      This solves a linear program and returns:
+    Text
+      @UL {
+          {TT "{true, w}", ": the interior is nonempty; ", TT "w", " is a list of
+              integers with ", TEX "$z \\cdot w > 0$", " for every row ",
+              TEX "$z$", " (checked exactly), with gcd 1 (", TT "w = 0",
+              " if there are no rows)"},
+          {TT "{false, y}", ": the interior is empty; ", TT "y", " is a
+              certificate, by Gordan's theorem: nonnegative integers ",
+              TEX "$y_i$", ", not all zero, with ", TEX "$\\sum y_i z_i = 0$",
+              " exactly.  Its form depends on the input, see below"},
+          {TT "{null, r}", ": the linear program's floating point answer
+              could not be made exact (this should be rare); ", TT "r",
+              " is the engine's answer ", TT "(status, t, w, x, y)"}
+          }@
+    Text
+      For a matrix $Z$, the certificate {\tt y} is a list, one entry for each
+      row of $Z$, so that $y Z = 0$.
     Example
-      engineConeLatticeInteriorPoint matrix {{1,2,3}, {3,-1,0}}
+      engineConeInteriorLatticePoint matrix {{1,2,3}, {3,-1,0}}
       Z = matrix {{1,0}, {-1,1}, {0,-1}, {0,1}}
-      engineConeLatticeInteriorPoint Z
+      engineConeInteriorLatticePoint Z
     Text
       For instance, a heft vector for a list of degrees is a vector having
       positive dot product with each degree:
     Example
       degs = {{1,0}, {0,1}, {1,1}, {-1,2}};
-      engineConeLatticeInteriorPoint matrix degs
+      engineConeInteriorLatticePoint matrix degs
+    Text
+      For a cone LP $C$, the linear program is solved for the current rows of
+      $C$, starting from the previous solve.  The certificate {\tt y} is a hash
+      table from row ids to positive integers (rows with multiplier 0 are left
+      out).  Row ids do not change when other rows are deleted.
+    Example
+      C = engineConeLP matrix {{1,0}, {0,1}};
+      engineConeInteriorLatticePoint C
+      engineAddRows(C, matrix {{-1,-1}});
+      engineConeInteriorLatticePoint C
+    Text
+      {\tt engineConeInteriorLatticePoint Z} gives the same answer as
+      {\tt engineConeInteriorLatticePoint engineConeLP Z}, except for the form
+      of a certificate, without keeping the computation.
+    Text
+      The old names {\tt engineInteriorPoint} and
+      {\tt engineConeLatticeInteriorPoint} are the same function.  They are
+      deprecated, and will be removed in a future version.
   SeeAlso
     ConeLPComputation
-    engineInteriorPoint
+    engineIsInterior
 ///
 
 ------------------------------------------------------------------------
@@ -704,7 +703,7 @@ TEST /// -- engineRegularTriangulation: the two algorithms agree, and the cells
 ///
 
 TEST /// -- cone LPs: examples, errors, and random sequences of additions and deletions
-  -- checks an answer of engineInteriorPoint C, exactly, against the rows of C
+  -- checks an answer of engineConeInteriorLatticePoint C, exactly, against the rows of C
   checkAnswer = (C, a) -> (
       A := matrix C;
       assert(a#0 =!= null);
@@ -721,13 +720,13 @@ TEST /// -- cone LPs: examples, errors, and random sequences of additions and de
   -- examples
   C = engineConeLP 2;
   assert(toString C == "ConeLPComputation(2 variables, 0 rows)");
-  assert(engineInteriorPoint C == {true, {0,0}});
+  assert(engineConeInteriorLatticePoint C == {true, {0,0}});
   assert(engineAddRows(C, matrix {{1,0},{0,1},{1,1}}) == {0,1,2});
-  assert(engineInteriorPoint C == {true, {1,1}});
+  assert(engineConeInteriorLatticePoint C == {true, {1,1}});
   assert(engineIsInterior(C, {1,1}) and not engineIsInterior(C, {1,0}));
   engineDeleteRows(C, {1});
   assert(engineAddRows(C, matrix {{-1,0}}) == {3});
-  assert(engineInteriorPoint C === {false, hashTable {0 => 1, 3 => 1}});
+  assert(engineConeInteriorLatticePoint C === {false, hashTable {0 => 1, 3 => 1}});
   assert(engineRowIds C == {0,2,3});
   assert(matrix C == matrix {{1,0},{1,1},{-1,0}});
   stats = engineConeLPStats C;
@@ -736,12 +735,12 @@ TEST /// -- cone LPs: examples, errors, and random sequences of additions and de
   -- inequalities over QQ are an error
   assert(try (engineConeLP matrix {{1/2, -1/3}, {-1/5, 1/7}}; false) else true);
   assert(try (engineAddRows(engineConeLP 2, matrix {{1/2, -1/3}}); false) else true);
-  assert(try (engineConeLatticeInteriorPoint matrix {{1/2, -1/3}}; false) else true);
+  assert(try (engineConeInteriorLatticePoint matrix {{1/2, -1/3}}; false) else true);
   -- n = 0
   C = engineConeLP 0;
-  assert(engineInteriorPoint C == {true, {}});
+  assert(engineConeInteriorLatticePoint C == {true, {}});
   engineAddRows(C, map(ZZ^2, ZZ^0, 0));
-  assert(engineInteriorPoint C === {false, hashTable {0 => 1}});
+  assert(engineConeInteriorLatticePoint C === {false, hashTable {0 => 1}});
   -- errors
   C = engineConeLP 2;
   assert(try (engineConeLP(-1); false) else true);
@@ -752,17 +751,20 @@ TEST /// -- cone LPs: examples, errors, and random sequences of additions and de
   assert(try (engineDeleteRows(C, {ids#0, ids#0}); false) else true);
   assert(engineRowIds C == ids);
   assert(try (engineIsInterior(C, {1,2,3}); false) else true);
-  -- engineConeLatticeInteriorPoint: edge cases
-  assert(engineConeLatticeInteriorPoint map(ZZ^0, ZZ^3, 0) == {true, {0,0,0}});
-  assert(engineConeLatticeInteriorPoint map(ZZ^2, ZZ^0, 0) == {false, {1,0}});
-  assert(engineConeLatticeInteriorPoint matrix {{-1,0},{1,0},{0,-1}} == {false, {1,1,0}});
+  -- engineConeInteriorLatticePoint of a matrix: edge cases
+  assert(engineConeInteriorLatticePoint map(ZZ^0, ZZ^3, 0) == {true, {0,0,0}});
+  assert(engineConeInteriorLatticePoint map(ZZ^2, ZZ^0, 0) == {false, {1,0}});
+  assert(engineConeInteriorLatticePoint matrix {{-1,0},{1,0},{0,-1}} == {false, {1,1,0}});
   -- a zero row counts as 0 . x > 0: the interior counts as empty
-  assert(engineConeLatticeInteriorPoint matrix {{1,0},{0,0}} == {false, {0,1}});
+  assert(engineConeInteriorLatticePoint matrix {{1,0},{0,0}} == {false, {0,1}});
   C = engineConeLP matrix {{1,0},{0,0}};
-  assert(engineInteriorPoint C === {false, hashTable {1 => 1}});
+  assert(engineConeInteriorLatticePoint C === {false, hashTable {1 => 1}});
   assert(not engineIsInterior(C, {1,0}));
+  -- the old names (deprecated) still work
+  assert(engineInteriorPoint C === {false, hashTable {1 => 1}});
+  assert(engineConeLatticeInteriorPoint matrix {{1,0},{0,0}} == {false, {0,1}});
   -- random sequences: each answer is checked exactly, and agrees with
-  -- engineConeLatticeInteriorPoint on the same rows, and with the older,
+  -- engineConeInteriorLatticePoint of the matrix of the same rows, and with the older,
   -- independent LP code rawConeInteriorPoint (which uses A x < 0)
   debug Core;
   setRandomSeed 3;
@@ -780,9 +782,9 @@ TEST /// -- cone LPs: examples, errors, and random sequences of additions and de
               engineAddRows(C, matrix apply(random(1, 3), i -> randomRow(n, h)))
           else
               engineDeleteRows(C, take(shuffle ids, random(1, min(3, #ids))));
-          a := engineInteriorPoint C;
+          a := engineConeInteriorLatticePoint C;
           checkAnswer(C, a);
-          b := engineConeLatticeInteriorPoint matrix C;
+          b := engineConeInteriorLatticePoint matrix C;
           assert(a#0 === b#0);
           if not b#0 then assert(matrix {b#1} * matrix C == 0);
           old := flatten entries map(RR_53, rawConeInteriorPoint raw(- matrix C));

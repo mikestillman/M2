@@ -16,17 +16,17 @@ cones everywhere are {x : Z x >= 0}, with interior {x : Z x > 0}.
 In ~/src/stringtorics:
 (1) `twoFaceSearch` (StringTorics/TwoFaceEquivalence.m2): coneLP, addRows,
 deleteRows, interiorPoint -> engineConeLP, engineAddRows, engineDeleteRows,
-engineInteriorPoint (same answers, certificates keyed by row id); also its
+engineConeInteriorLatticePoint (same answers, certificates keyed by row id); also its
 comments ("Triangulations' coneLP").  This is broken until done.
 (2) MyPolyhedra's `coneInteriorLatticePoint` (exported by StringTorics;
 A x < 0, heft vectors; uses the old rawConeInteriorPoint and its own
-cilpExactCertificate): replace by engineConeLatticeInteriorPoint(-A), or
+cilpExactCertificate): replace by engineConeInteriorLatticePoint(-A), or
 switch its callers (findHeft etc.) to the Z x >= 0 convention; decide
 whether StringTorics should keep exporting it.
 (3) Check other uses of rawConeInteriorPoint in StringTorics (imported in
 StringTorics.m2) and of Triangulations internals that were removed or renamed
-(coneInteriorLatticePoint -> engineConeLatticeInteriorPoint;
-coneInteriorLatticePoints -> subconeInteriorPoints).
+(coneInteriorLatticePoint -> engineConeInteriorLatticePoint;
+coneInteriorLatticePoints -> conesInteriorLatticePoints).
 
 **Legacy functions (2026-12-08).**  Released on `stable` and kept for
 compatibility (StringTorics uses some), but not for new code:

@@ -13,8 +13,8 @@
 
 newPackage(
         "Triangulations",
-        Version => "0.8",
-        Date => "28 December 2026",
+        Version => "0.9",
+        Date => "29 December 2026",
         Authors => {{
                 Name => "Mike Stillman", 
                 Email => "mikestillman1@gmail.com",
@@ -134,9 +134,10 @@ Chirotope == Chirotope := Boolean => (C, D) -> toString C === toString D
 -- interior, as computed there, is {x : Z x > 0}; this depends on Z, not just
 -- on the set C: a zero row makes it empty.  The linear programs deciding
 -- whether it is nonempty are in EnginePolyhedra: ConeLPComputation (for
--- cones whose rows change) and engineConeLatticeInteriorPoint (one cone),
--- with exact answers {true, w}, {false, y}, or {null, r} (a numerical
--- failure).
+-- cones whose rows change) and engineConeInteriorLatticePoint (for either),
+-- with exact answers {true, w}, {false, y}, or {null, H} (a numerical
+-- failure; H is a hash table with a "reason").  The certificate y is a hash
+-- table, row => positive multiplier.
 ------------------------------------------------------------------------
 
 -- integerRows(A, fn): A over ZZ, or each row of A (over QQ) multiplied by a
@@ -150,16 +151,17 @@ integerRows := (A, fn) -> (
                 apply(r, a -> lift(d*a, ZZ)))))
     else error(fn | ": expected a matrix over ZZ or QQ"))
 
--- subconeInteriorPoints(Z, rowLists): engineConeInteriorLatticePoint(Z^S)
+-- conesInteriorLatticePoints(Z, rowLists): engineConeInteriorLatticePoint(Z^S)
 -- for each list S of row numbers in rowLists (a List of the answers).  Z is
 -- over ZZ.  The certificates {false, y} are shared: if y >= 0, y Z^C = 0 with
 -- support C, then the interior of {x : Z^S x >= 0} is empty whenever C is a
 -- subset of S, and no linear program is needed (for the triangulations of
 -- one configuration, most non-regular ones are settled this way).  The y
 -- returned for S is a hash table keyed by position in S (only the positive
--- multipliers), as for engineConeInteriorLatticePoint(Z^S).
-subconeInteriorPoints = method()
-subconeInteriorPoints(Matrix, List) := List => (Z, rowLists) -> (
+-- multipliers), as for engineConeInteriorLatticePoint(Z^S); a shared y may
+-- be a different certificate from the one the engine would give for S.
+conesInteriorLatticePoints = method()
+conesInteriorLatticePoints(Matrix, List) := List => (Z, rowLists) -> (
     -- i => list of (C, yC), with i = max C, yC keyed by row number of Z
     certs := new MutableHashTable;
     for S in rowLists list (
@@ -388,7 +390,7 @@ isWellDefined Triangulation := Boolean => T -> wellDefinedTriangulation(matrix T
 
 -- Regularity with Strategy => Engine.  T is regular iff some height vector w
 -- has z . w > 0 for every row z of wallCircuits T, i.e. iff the interior of
--- the secondary cone is nonempty.  engineConeLatticeInteriorPoint decides
+-- the secondary cone is nonempty.  engineConeInteriorLatticePoint decides
 -- this, with an exact certificate either way.  If it cannot certify an answer (a numerical
 -- failure), we warn and use topcom instead.
 --
@@ -403,9 +405,10 @@ isWellDefined Triangulation := Boolean => T -> wellDefinedTriangulation(matrix T
 -- secondaryCone gives the same answer, but is much slower for large
 -- configurations.)
 
--- engineRegularity T: the result of engineConeLatticeInteriorPoint, a List
--- {true, w}, {false, y} or {null, r}; warns on {null, r}.  If T is regular,
--- w is a height vector (one entry per column) inducing T.
+-- engineRegularity T: the result of engineConeInteriorLatticePoint, a List
+-- {true, w}, {false, y} or {null, H}; warns on {null, H}.  If T is regular,
+-- w is a height vector (one entry per column) inducing T.  If not, y is a
+-- hash table keyed by row number of wallMatrixN T.
 engineRegularity = method()
 engineRegularity Triangulation := List => T -> (
     r := certifiedConePoint wallMatrixN T;
@@ -416,7 +419,7 @@ engineRegularity Triangulation := List => T -> (
     scan(#N, k -> w#(N#k) = r#1#k);
     {true, toList w})
 
--- certifiedConePoint Z: engineConeLatticeInteriorPoint Z (Z over ZZ),
+-- certifiedConePoint Z: engineConeInteriorLatticePoint Z (Z over ZZ),
 -- warning if it gave no certified answer (the callers then use topcom).
 certifiedConePoint = method()
 certifiedConePoint Matrix := List => Z -> (
@@ -1479,13 +1482,13 @@ wallRows(Matrix, List) := Sequence => (M, tris) -> (
 -- regularities Ts: isRegularTriangulation for each of the triangulations Ts
 -- (a list of Booleans), for triangulations of one configuration: the walls
 -- are shared (wallRows), and so are the certificates of non-regularity
--- (subconeInteriorPoints).  Much faster than testing them one at a time
+-- (conesInteriorLatticePoints).  Much faster than testing them one at a time
 -- (h11 = 6, 5196 fine fans: 1.7 s instead of 4 s).
 regularities = method()
 regularities List := List => Ts -> (
     if #Ts == 0 then return {};
     (G, rowLists) := wallRows(matrix first Ts, Ts/max);
-    rs := subconeInteriorPoints(G, rowLists);
+    rs := conesInteriorLatticePoints(G, rowLists);
     for i from 0 to #Ts - 1 list (
         r := rs#i;
         if r#0 =!= null then r#0
@@ -1516,7 +1519,7 @@ galeDual Triangulation := Matrix => T -> galeDual matrix T
 -- ker A, as for galeDual; otherwise each row is scaled by a positive
 -- integer, which does not change the cone).
 -- (A, tri) is regular iff this cone has nonempty interior, which can be
--- tested with engineInteriorPoint engineConeLP M (EnginePolyhedra).
+-- tested with engineConeInteriorLatticePoint M (EnginePolyhedra).
 
 -- qCoordinates(M, Q, B): a matrix L over QQ with Q * L = 1, so z' = z * L
 -- for z = z' * Q in the row space of Q (any such L gives the same z').  B is a
@@ -4073,8 +4076,8 @@ doc ///
     Text
       The triangulation is regular iff this cone has nonempty interior in
       $\mathbb{R}^{N-d}$, which can be tested with
-      {\tt engineInteriorPoint engineConeLP secondaryCone T} (see
-      @TO "EnginePolyhedra::engineConeLP"@ and
+      {\tt engineConeInteriorLatticePoint secondaryCone T} (see
+      @TO "EnginePolyhedra::engineConeInteriorLatticePoint"@ and
       @TO isRegularTriangulation@).
     Text
       To recover a weight vector $w \in \mathbb{R}^N$ from an interior
@@ -6745,7 +6748,7 @@ TEST /// -- constructors no longer use topcom's fine triangulation; makeFine.
 restart
 needsPackage "Triangulations"
 *-
-TEST /// -- regularities, wallRows, subconeInteriorPoints: regularity of many triangulations at once.
+TEST /// -- regularities, wallRows, conesInteriorLatticePoints: regularity of many triangulations at once.
   debug Triangulations
   -- the same answers as isRegularTriangulation, one at a time
   agree = Ts -> regularities Ts === apply(Ts, T -> isRegularTriangulation T)
@@ -6759,9 +6762,9 @@ TEST /// -- regularities, wallRows, subconeInteriorPoints: regularity of many tr
   C = transpose matrix {{1,1,1},{1,1,-1},{1,-1,1},{1,-1,-1},{-1,1,1},{-1,1,-1},{-1,-1,1},{-1,-1,-1},{0,0,0},{1,0,0}}
   assert agree triangulations(C, Fine => false, RegularOnly => false)
   assert(regularities {} == {})
-  -- the answers of subconeInteriorPoints are certified, also those from a shared certificate
+  -- the answers of conesInteriorLatticePoints are certified, also those from a shared certificate
   (G, rowLists) = wallRows(matrix first Ts, Ts/max)
-  rs = subconeInteriorPoints(G, rowLists)
+  rs = conesInteriorLatticePoints(G, rowLists)
   assert all(#rs, i -> (
           S := rowLists#i; r := rs#i; A := G^S;
           if r#0 then all(flatten entries(A * transpose matrix {r#1}), a -> a > 0)
@@ -7477,7 +7480,7 @@ restart
   options secondaryCone
   secondaryCone T
   regularTriangulationWeights T
-  engineConeLatticeInteriorPoint secondaryCone T
+  engineConeInteriorLatticePoint secondaryCone T
 ///
 
 "TEST"

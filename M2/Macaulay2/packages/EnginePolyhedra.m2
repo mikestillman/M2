@@ -332,21 +332,29 @@ doc ///
       engineRegularTriangulation(V, {0,0,0,0,-5})
     Text
       Otherwise the cells are the maximal cones of a simplicial fan with support
-      the cone spanned by the columns.  If this cone contains a line, the heights
-      must be valid: $\sum \mu_j h_j \ge 0$ (for the perturbed heights) whenever
-      $\mu \ge 0$ and $\sum \mu_j v_j = 0$.  If they are not, the answer is
-      @TO null@.  Here the columns span all of $\RR^2$:
+      the cone spanned by the columns.  The heights must be valid:
+      $\sum \mu_j h_j \ge 0$ (for the perturbed heights) whenever $\mu \ge 0$
+      and $\sum \mu_j v_j = 0$.  If they are not, the answer is @TO null@.
+      This can happen only if the cone contains a line, or some column is zero
+      (the heights of a zero column must be nonnegative, for the perturbed
+      heights).  Here the columns span all of $\RR^2$:
     Example
       V = matrix {{1,0,-1,0}, {0,1,0,-1}}
       engineRegularTriangulation(V, {1,1,1,1})
       engineRegularTriangulation(V, {-1,1,-1,1})
     Text
+      A zero column, in the cone of the first quadrant:
+    Example
+      V = matrix {{1,0,0}, {0,1,0}}
+      engineRegularTriangulation(V, {0,0,1})
+      engineRegularTriangulation(V, {0,0,-1})
+    Text
       The computation uses 128-bit integers when an a priori (Hadamard) bound shows
       that no intermediate value can overflow them, and FLINT's arbitrary precision
       integers otherwise.  Either way, the answer is exact.
   Caveat
-    The answer is @TO null@ only for a configuration whose cone contains a
-    line; for one of lower rank, or with two equal columns, there is an error.
+    For a configuration of lower rank, or with two equal columns, an error is
+    raised.
   SeeAlso
     EnginePolyhedra
 ///
@@ -498,7 +506,7 @@ doc ///
   Consequences
     Item
       the rows with these ids are deleted.  If an id is not that of a current
-      row, or occurs twice, there is an error, and no row is deleted.
+      row, or occurs twice, an error is raised, and no row is deleted.
   Description
     Example
       C = engineConeLP matrix {{1,0}, {0,1}, {1,1}};
@@ -716,6 +724,14 @@ TEST /// -- engineRegularTriangulation: small examples, options, errors
   V3 = matrix {{1,1,1}, {1,0,2}};
   assert(engineRegularTriangulation V3 == {{1,2}});
   assert(engineRegularTriangulation(V3, Strategy => "subset") == {{1,2}});
+  -- a zero column: the first nonzero level of its heights must be positive
+  V4 = matrix {{1,0,0}, {0,1,0}};
+  assert(engineRegularTriangulation(V4, {0,0,1}) == {{0,1}});
+  assert(engineRegularTriangulation(V4, {0,0,0}) == {{0,1}});
+  assert(engineRegularTriangulation(V4, {0,0,-1}) === null);
+  assert(engineRegularTriangulation(V4, {0,0,-1}, Strategy => "subset") === null);
+  assert(engineRegularTriangulation(V4, matrix {{0,0,0},{0,0,-1}}) === null);
+  assert(engineRegularTriangulation(V4, matrix {{0,0,1},{0,0,-1}}) == {{0,1}});
   V3rev = matrix {{1,1,1}, {2,0,1}};
   assert(engineRegularTriangulation V3rev == {{0,2},{1,2}});
   assert(engineRegularTriangulation(V3rev, Strategy => "subset") == {{0,2},{1,2}});

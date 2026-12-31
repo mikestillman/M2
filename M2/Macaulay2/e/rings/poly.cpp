@@ -1,6 +1,10 @@
 // Copyright 1996 Michael E. Stillman
 
 #include <iostream>
+#include <algorithm>  // for std::max
+#include <cstdlib>    // for getenv
+#include <typeinfo>   // for typeid
+#include <vector>     // for std::vector
 
 #include "monomials/ExponentVector.hpp"
 #include "rings/poly.hpp"
@@ -818,8 +822,180 @@ void PolyRing::divide_coeff_to(ring_elem &f, ring_elem a) const
     }
 }
 
+// EXPERIMENT (bench-ringelem): allocate the intermediate terms of f*g in a
+// local arena instead of GC memory, then copy the result into GC memory.
+// The first terms come from a buffer inside the arena (on the C++ stack,
+// which the collector scans); after that, from chunks allocated with
+// GC_MALLOC_UNCOLLECTABLE: the collector scans them (terms may hold pointers
+// to GC-allocated coefficients, e.g. over ZZ or QQ) but never frees them;
+// the destructor frees them, also when an exception is thrown.  Terms
+// discarded while merging are reused (free list).
+// Set M2_MULT_ARENA=0 in the environment to use the old code.
+namespace {
+class TermArena
+{
+  size_t mTermSize;  // poly_size_, rounded up to the alignment of Nterm
+  std::vector<void *> mChunks;
+  char *mNext = nullptr;
+  char *mEnd = nullptr;
+  Nterm *mFree = nullptr;  // terms given back by free_term, linked by next
+  static constexpr size_t chunkBytes = 1 << 16;
+  static constexpr size_t inlineBytes = 1 << 12;
+  alignas(Nterm) char mInline[inlineBytes];
+
+ public:
+  explicit TermArena(size_t termSize)
+      : mTermSize((termSize + alignof(Nterm) - 1) / alignof(Nterm) *
+                  alignof(Nterm)),
+        mNext(mInline),
+        mEnd(mInline + inlineBytes)
+  {
+  }
+  TermArena(const TermArena &) = delete;
+  TermArena &operator=(const TermArena &) = delete;
+  ~TermArena()
+  {
+    for (void *c : mChunks) GC_FREE(c);
+  }
+  void free_term(Nterm *t)
+  {
+    t->coeff.poly_val = nullptr;  // don't keep a GC coefficient alive
+    t->next = mFree;
+    mFree = t;
+  }
+  Nterm *new_term()
+  {
+    if (mFree != nullptr)
+      {
+        Nterm *t = mFree;
+        mFree = t->next;
+        t->next = nullptr;
+        return t;
+      }
+    if (mNext + mTermSize > mEnd)
+      {
+        size_t bytes = std::max(chunkBytes, mTermSize);
+        void *c = GC_MALLOC_UNCOLLECTABLE(bytes);
+        if (c == nullptr) outofmem2(bytes);
+        mChunks.push_back(c);
+        mNext = static_cast<char *>(c);
+        mEnd = mNext + bytes;
+      }
+    Nterm *t = reinterpret_cast<Nterm *>(mNext);
+    mNext += mTermSize;
+    t->next = nullptr;
+    t->coeff.poly_val = nullptr;
+    return t;
+  }
+};
+
+bool use_mult_arena()
+{
+  static const bool use = [] {
+    const char *s = getenv("M2_MULT_ARENA");
+    return s == nullptr || s[0] != '0';
+  }();
+  return use;
+}
+}  // namespace
+
 ring_elem PolyRing::mult(const ring_elem f, const ring_elem g) const
 {
+  // Subclasses (skew, Weyl, solvable, Schur) override mult_by_term; keep
+  // the old code for them.
+  if (use_mult_arena() && typeid(*this) == typeid(PolyRing))
+    {
+      TermArena arena(poly_size_);
+      // p += q, as internal_add_to, but discarded terms go back to the arena
+      auto add_to = [&](Nterm *&p, Nterm *q) {
+        Nterm head;
+        Nterm *result = &head;
+        while (p != nullptr && q != nullptr)
+          {
+            int cmp = M_->compare(p->monom, q->monom);
+            if (cmp < 0)
+              {
+                result->next = q;
+                result = q;
+                q = q->next;
+              }
+            else if (cmp > 0)
+              {
+                result->next = p;
+                result = p;
+                p = p->next;
+              }
+            else
+              {
+                Nterm *tmp = p;
+                Nterm *tmq = q;
+                p = p->next;
+                q = q->next;
+                K_->add_to(tmp->coeff, tmq->coeff);
+                if (is_ZZ_quotient_)
+                  tmp->coeff =
+                      globalZZ->remainder(tmp->coeff, ZZ_quotient_value_);
+                arena.free_term(tmq);
+                if (K_->is_zero(tmp->coeff))
+                  arena.free_term(tmp);
+                else
+                  {
+                    result->next = tmp;
+                    result = tmp;
+                  }
+              }
+          }
+        result->next = (p != nullptr ? p : q);
+        p = head.next;
+      };
+      // geobucket, as polyheap
+      auto len = [](const Nterm *p) {
+        int n = 0;
+        for (; p != nullptr; p = p->next) n++;
+        return n;
+      };
+      Nterm *heap[GEOHEAP_SIZE] = {};
+      int top = -1;
+      for (Nterm &a : f)
+        {
+          // g*a, as in mult_by_term, with the terms from the arena
+          Nterm head;
+          Nterm *last = &head;
+          for (Nterm &b : g)
+            {
+              last->next = arena.new_term();
+              last = last->next;
+              last->coeff = K_->mult(b.coeff, a.coeff);
+              M_->mult(a.monom, b.monom, last->monom);
+            }
+          last->next = nullptr;
+          int i = 0;
+          while (len(head.next) >= heap_size[i]) i++;
+          add_to(heap[i], head.next);
+          while (len(heap[i]) >= heap_size[i])
+            {
+              add_to(heap[i + 1], heap[i]);
+              heap[i] = nullptr;
+              i++;
+            }
+          if (i > top) top = i;
+        }
+      Nterm *value = nullptr;
+      for (int i = 0; i <= top; i++)
+        if (heap[i] != nullptr) add_to(value, heap[i]);
+      // copy the result into GC memory; the coefficients are shared
+      Nterm head;
+      Nterm *last = &head;
+      for (Nterm *t = value; t != nullptr; t = t->next)
+        {
+          last->next = new_term();
+          last = last->next;
+          last->coeff = t->coeff;
+          M_->copy(t->monom, last->monom);
+        }
+      last->next = nullptr;
+      return head.next;
+    }
   polyheap H(this);
   for (Nterm& a : f)
     H.add(mult_by_term(g, a.coeff, a.monom));

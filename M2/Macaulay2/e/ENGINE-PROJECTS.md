@@ -781,6 +781,344 @@ Possible steps:
 
 ---
 
+# Memory management
+
+## 19. Remove finalization cycles (S–M)
+
+**The rule.** libgc never finalizes an object that has a finalizer and can
+reach itself through a chain of pointers. The object's direct pointers to
+itself don't count when it is registered with
+`GC_REGISTER_FINALIZER_IGNORE_SELF`, as rings are (`newdelete.hpp`). The
+chain may pass through any GC objects, with or without finalizers. Such an
+object is never freed, and neither is anything it points to. When a
+collection finds one unreachable, libgc prints
+
+    GC Warning: Finalization cycle involving 0x...
+
+The warning appears only for objects that are already unreachable, and
+only if a collection runs afterwards. A test that ends while its ring is
+still in a variable shows nothing.
+
+**What is known (2026-12-31).**
+- **Weyl algebras.** The cycle is
+  `WeylAlgebra -[gb_ring_]-> GBRingWeyl(ZZ) -[weyl]-> WeylAlgebra`. The
+  back-pointer is `const WeylAlgebra *weyl` in the `GBRing` base
+  (`groebner-computations/gbring.hpp:98`, set in `gbring.cpp:196,205`). It
+  is used only in the two `gbvector_mult_by_term` overrides
+  (`gbring.cpp:224,235`). Which ring leaks depends on the coefficients
+  (`WeylAlgebra::create`, `rings/weylalg.cpp:113–117`):
+  - over QQ, the ring creates a second Weyl algebra over ZZ, and its
+    `GBRingWeylZZ` points to that one. The user's ring is freed, but the
+    ZZ copy is on the cycle and never is;
+  - over other coefficient rings, the `GBRing` points to the ring itself,
+    and the user's ring is never freed.
+
+  Either way a `WeylAlgebra` leaks, with its `GBRing` and everything they
+  point to. First seen in `tests/normal/monoids.m2`, where `RatAnn`
+  creates Weyl algebras. In the WeylAlgebras package's 11 tests, all 11
+  processes leak, 169 Weyl algebras in all.
+- **Solvable algebras** should have the same cycle, through
+  `const SolvableAlgebra *solvable` (`gbring.hpp:101`). Not confirmed yet.
+- **Startup.** `ZZ`, the trivial monoid and the trivial polynomial ring
+  point to each other through their degree rings (`Ring::degree_ring`,
+  `Monoid::mDegreeRing`, `Monoid::set_trivial_monoid_degree_ring`). These
+  are singletons that live for the whole session, so this does no harm,
+  but every process reports it.
+- Ordinary polynomial rings, quotients and skew-commutative rings are
+  fine: `GBRingPoly` and `GBRingSkew` keep only the coefficient ring and
+  the monoid, and a quotient shares its ambient ring's `GBRing`
+  (`rings/polyring.cpp:124`).
+- The front end registers many finalizers too: `threadRWLockFinalizer` ran
+  760,000 times in one test file (`monoids.m2`).
+
+The survey of all package tests (experiment E008 in m2-experiments) will
+fill in this list.
+
+**How to find them.** `tools/fincycle` in
+[m2-experiments](https://github.com/mikestillman/m2-experiments) is a small
+library loaded into M2 with `DYLD_INSERT_LIBRARIES` (macOS, a build with
+`--enable-memdebug`). It records every object given a finalizer, and at
+exit finds each one that can reach itself, reachable or not. For each, it
+prints the shortest path back to itself, with class names and field
+positions. Experiment E008 runs it on every package's tests.
+
+**Ways to break a cycle.** A back-pointer from an owned object to its
+owner causes all of the cycles found so far.
+1. Hide the back-pointer from the collector: store it with
+   `GC_HIDE_POINTER` and read it through an accessor. This is the smallest
+   change. It is safe because the owner outlives what it owns, as long as
+   nothing keeps the owned object (here, a `GBRing`) after its ring is
+   gone. Check that first: for example, a GB computation holding the
+   `GBRing` but not the ring.
+2. Register the owner with `GC_REGISTER_FINALIZER_NO_ORDER`. This breaks
+   every cycle through it at once, but it gives up the ordering guarantee
+   for that object, which the GC-removal plan relies on.
+3. Don't store the back-pointer: pass the ring to the methods that need it
+   (for `GBRingWeyl`, the two `gbvector_mult_by_term`). This is the
+   cleanest, but means more changes at the call sites.
+
+Option 1 is the suggestion for the Weyl and solvable cases, and option 3
+where the calls are few.
+
+Steps:
+1. Add finalization counts for rings to `engineMemory()` (`finalize.cpp`
+   already has the counters `polyrings_nfinalized`/`_nremoved`, never
+   incremented). Then an ordinary test can check that a dropped Weyl
+   algebra gets finalized, without the debug tool. Write that test; it
+   fails today.
+2. Fix `GBRing::weyl` and `GBRing::solvable`, one change each.
+3. Rerun E008 and take the next cycle on the list.
+
+**Payoff.** Programs that create Weyl algebras in a loop (D-module
+computations do) stop leaking them. And the GC-removal plan needs cycle-free
+ownership before engine objects can be freed explicitly.
+
+## 20. Compact, immutable free modules and Schreyer orders (M–L)
+
+**Today.**
+- A `FreeModule` (`free-modules/freemod.hpp`) holds a `const Ring*`, a
+  `gc_vector<monomial>` of degrees, and a `SchreyerOrder*` or null.
+- **Each degree is its own GC allocation** (`Monoid::make_new`). A degree
+  is an encoded monomial of the degree monoid, with order
+  `{Weights => {n:-1}, GroupLex => n}` (`m2/monoids.m2:375`). So for
+  degree rank 1 it is 2 ints, plus the vector's 8-byte pointer to it, plus
+  GC overhead. A module of rank n takes n + 2 allocations, even for `R^n`
+  with all degrees 0.
+- **Free modules are mutable.** Most of the 93 `append` calls build a new
+  module before anyone else sees it. Three cases change one that is
+  already in use:
+  - `MatrixConstructor` sets column degrees with `change_degree` through a
+    `const_cast` (`matrices/matrix-con.cpp:76,89`);
+  - `matrix.cpp:697` uses `direct_sum_to`;
+  - the resolutions grow their free modules with `append_schreyer`. In
+    `gb2_comp::schreyer_append` (`resolutions/res-a2-gb.cpp:480`), the
+    syzygy module `Fsyz`, reached through a `const_cast`, grows while the
+    GB computation is using it. The others are `res-a0.cpp:2046,2066`,
+    `res-a1.cpp:1355`, `res-a2.cpp:111` and
+    `schreyer-resolutions/res-f4-m2-interface.cpp:176,212`.
+- **`SchreyerOrder`** (`free-modules/schreyer-orders.hpp`) is already
+  contiguous: one `gc_vector<int>` holding, per component, `compare_num`
+  followed by the encoded base monomial. But it is a separate object with
+  its own finalizer (`intern_SchreyerOrder`), and that finalizer only
+  clears the vector (`SchreyerOrder::remove`), which the collector would
+  free anyway. Its destructor calls `abort()`.
+- `computeHashValue` and `is_equal` walk every degree.
+
+**What large ranks cost (2026-12-31,** release build, `R = QQ[x,y,z]`,
+seconds):
+
+| operation | 10⁴ | 10⁵ | 10⁶ |
+|---|---|---|---|
+| `rawFreeModule(raw R, N)` | 0.0001 | 0.0008 | 0.007 |
+| `R^N` | 0.0001 | 0.0009 | 0.009 |
+| `rawFreeModule` with a list of degrees (degree rank 2) | 0.003 | 0.06 | 0.56 |
+| `S^{degrees}`, degree rank 2 | 0.011 | 0.12 | 1.6 |
+| `rawDirectSum(f,f)` | 0.0002 | 0.002 | 0.034 |
+| `F ++ F` | 0.018 | 0.25 | 2.4 |
+| `F_0` | 0.003 | 0.058 | 0.49 |
+| `id_F` | 0.001 | 0.011 | 0.09 |
+| `rawMultiDegree f` | 0.0002 | 0.002 | 0.032 |
+
+Making `R^N` is cheap. The engine operations cost 20–50 ns per component,
+and their time is mostly the per-component allocations. The front end
+costs 10–100 times more (`F ++ F`, `F_0`, `S^{degrees}`). So "R^N is slow"
+is mostly a front-end project (see step 6). The engine part is about memory
+and allocations, and about getting free modules ready to leave GC.
+
+**Mike's ideas, with notes:**
+1. **Contiguous degrees.** One array of rank × (monomial size) ints,
+   allocated atomically: `gc_vector<int>` does that, since `gc_allocator`
+   allocates pointer-free types atomically. `degree(i)` returns a pointer
+   into it, so its 40 callers don't change. That is 2 allocations instead
+   of n + 2, and the collector doesn't scan the array.
+2. **Don't store zero degrees.** For `R^N`, store no array, only the rank
+   and a flag, and have `degree(i)` return a shared zero monomial.
+3. **Compress runs:** "100 0's, then 200 1's" stored as a list of
+   (start, degree) runs. Free modules in resolutions are usually sorted by
+   degree, so they have as many runs as distinct degrees. The cost is that
+   `degree(i)` becomes a binary search over the runs, and it is called
+   once per term in `vec_degree`-style loops (`rings/ring-vecs.cpp:773–832`).
+   Measure that before choosing it over idea 1.
+4. **Exponent vectors instead of encoded monomials.** The encoding is the
+   weight followed by the exponents, so an exponent vector saves one int
+   per degree. It also makes `rawMultiDegree` (`interface/freemodule.cpp:94`)
+   a copy, and the list-of-degrees constructor saves a conversion. But the
+   callers use degree-monoid operations (`mult`, `compare`) on the result.
+   This fits better as part of a larger change: degrees as plain int
+   vectors, with no degree monoid inside the engine.
+5. **Immutable.** Build with a `FreeModuleBuilder` (as `MatrixConstructor`
+   builds a matrix), and `build()` returns a `const FreeModule*` that never
+   changes. The 93 `append` uses mostly become builder calls. The hard
+   cases are those that grow a module while it is in use, above all
+   `Fsyz` in `res-a2-gb.cpp`. There, the computation could keep its own
+   growing builder and publish a new immutable module when one is asked
+   for. That module is copied, and the front end can ask at any time, for
+   example after an interrupt. Check which of the older resolution
+   algorithms (`res-a0`, `res-a1`, `res-a2`) are still used before
+   reworking them.
+6. **Unique `R^N` for small N.** Once modules are immutable, each ring can
+   keep `R^0 .. R^k` with zero degrees and hand out the same pointer. That
+   saves allocations, and `is_equal` starts with a pointer comparison.
+   More generally, hash-cons every free module by (ring, degrees,
+   Schreyer order), but measure first how often equal modules are made.
+7. **Schreyer order inside the free module.** Make `SchreyerOrder` a
+   member of `FreeModule`, possibly empty, instead of a separate finalized
+   object. The finalizer can go first, on its own: it does nothing useful.
+
+**Steps** (each one separately testable):
+0. Rename the data members to start with `m`, as in newer engine code:
+   - in `FreeModule`, `R` → `mRing`, `components` → `mDegrees` and
+     `schreyer` → `mSchreyerOrder`;
+   - in `SchreyerOrder`, `M` → `mMonoid`, `_order` → `mOrder`,
+     `_nslots` → `mNumSlots` and `_rank` → `mRank`.
+
+   No code outside `freemod.{hpp,cpp}` and `schreyer-orders.{hpp,cpp}` uses
+   these members, including the friend classes `Ring` and
+   `ResF4toM2Interface`, so it is a pure rename. Do it first, in its own
+   commit, so the later diffs show only real changes.
+1. Remove the `SchreyerOrder` finalizer (`intern_SchreyerOrder`); `remove`
+   only clears a GC vector. Check `engineMemory` and run the resolution
+   tests.
+2. Store the degrees in one flat array (idea 1), with `degree(i)`
+   unchanged. Benchmark `R^N`, `rawDirectSum`, `rawTensor`, and a
+   resolution with large free modules (memory and time).
+3. Zero degrees stored as a flag (idea 2).
+4. A `FreeModuleBuilder`, introduced one caller at a time, then remove
+   `append`, `change_degree` and `direct_sum_to` from `FreeModule`. The
+   resolution code goes last, and decides whether the growing-`Fsyz` case
+   is rewritten or keeps a mutable class of its own.
+5. Make the Schreyer order a member (idea 7), and share `R^n` (idea 6).
+6. Front end: profile `F ++ F`, `F_0` and `S^{degrees}` at rank 10⁶. The
+   engine part of each is 1–10% of the time.
+
+Then decide about runs (idea 3) and exponent vectors (idea 4), with
+measurements.
+
+**Connections.** Immutability makes `std::shared_ptr<const FreeModule>` the
+natural ownership once `Matrix` leaves GC (GC-removal plan, "Classes" in
+m2-experiments). Project 8 (compact sparse matrices) benefits from flat
+degrees too.
+
+---
+
+# Free resolutions
+
+The nonminimal free resolution, `freeResolution(M, Strategy => Nonminimal)`
+(`res(..., FastNonminimal => true)`, engine Algorithm 4), lives in
+`schreyer-resolutions/`. It is relatively fast, and worth making faster. It
+works over a polynomial ring, not a quotient, with 0 < char < 2^15
+(`packages/Complexes/FreeResolution.m2:677`). `minimalBetti` uses it:
+the minimal Betti numbers are the nonminimal ones less the ranks of the
+degree-zero parts of the maps.
+
+## 21. Clean up the rank computations in the nonminimal resolution (M)
+
+**Where.**
+- `SchreyerFrame::rank` and the three `rankUsing...` functions
+  (`schreyer-resolutions/res-f4-m2-interface.cpp:580–706`), with the
+  `DegreeZeroMapGenerator` above them.
+- `computeRank`, `computeRanks` and `minimalBettiNumbers`
+  (`res-schreyer-frame.cpp:141`, `918–986`), and the status table
+  `mComputationStatus` (values 0–3, explained only in a comment,
+  `res-schreyer-frame.hpp:222–229`).
+
+**Problems.**
+- **Three near-copies:** `rankUsingSparseMatrix`, `rankUsingDenseMatrix`
+  (FFPACK) and `rankUsingDenseMatrixFlint` repeat the same timing and
+  tracing code. The flint one is never called.
+- **The choice between sparse and dense is a hard-coded density,**
+  `frac_nonzero <= .007`.
+- **The sparse path is heavy for a rank.** It builds an engine `Matrix`
+  over the polynomial ring, one `R->from_long` ring element per entry,
+  then runs a `GaussElimComputation`, a general GB computation, and reads
+  off the rank from its initial matrix.
+- **The dense path copies** into a `DMat`, through two near-identical
+  functions (`setDMatFromSparseMatrixGenerator` and its transposed twin).
+- **The rank code sits in the interface file,** although it is
+  frame logic. There is leftover code too: the unused `mMinimalizeTODO`, a
+  `WARNING` printed to `std::cout` in `minimalBettiNumbers`, and
+  commented-out debugging.
+- Only the rank is returned, not the pivots, although project 22 needs
+  them.
+
+**Steps.**
+1. Move the rank code into its own file, `res-schreyer-ranks.cpp`,
+   unchanged.
+2. Make status a named `enum class` instead of 0–3.
+3. Write one rank function, parametrized by the matrix type, with the
+   timing and tracing once. Either delete the flint variant, or benchmark
+   it against FFPACK and keep the faster one.
+4. **Sparse rank without `Matrix` and `GaussElimComputation`:** eliminate
+   directly on the columns `DegreeZeroMapGenerator` produces, with mod-p
+   coefficients. Look first for an existing sparse mod-p elimination to
+   reuse, for example the F4 row reduction in this directory (`res-f4.cpp`)
+   or the one in `f4/`. This is where some refactoring of the linear
+   algebra may be needed (maybe not).
+5. Have the rank function return the pivots (row, column) as well, for
+   project 22.
+6. Choose sparse or dense from measurements, not a fixed 0.007.
+
+**Testing and benchmarks.** `minimalBetti` must give the same answers on
+the test suite and on the examples in `Macaulay2Doc`. For timing, use a set
+of resolutions where the ranks matter, for example canonical curves and
+random points in P^n. `gbTrace >= 2` already prints the size, density and
+time of each rank, and `timeComputeRanks` and `timeComputeSparseRanks`
+add them up.
+
+## 22. Minimalize a nonminimal resolution (L, new feature)
+
+**Goal.** From the nonminimal, homogeneous resolution computed in
+`schreyer-resolutions/`, compute the minimal free resolution: its free
+modules and maps, and optionally the comparison map from the nonminimal
+one. Do it in the engine, degree by degree.
+
+**Today.**
+- Only the minimal Betti numbers can be computed in the engine.
+- The general `minimize Complex` in Complexes
+  (`packages/Complexes/ChainComplex.m2:1159`) works for any complex of free
+  modules, through `syz`, a pushout and `prune`. Its own comments say "TODO:
+  improve the performance" and that `prune` "appears to be overkill".
+- `schreyer-resolutions/TODO-branch-res-2018`, item 6: "nonminimal -->
+  minimal resolution. How best to do this? e.g. use zig-zag idea of Frank?"
+
+**The idea.** In a homogeneous resolution, the non-minimal part is the
+degree-zero part of the maps: the scalar matrices that `rank` already
+builds, one for each (slanted degree, level). Each pivot (a unit entry)
+pairs a generator of F_i with one of F_(i-1). Each such pair splits off a
+trivial complex R(-d) → R(-d), which can be cancelled. Cancelling a block A
+of pivots changes the map next to it by D − C·A⁻¹·B. This is Gaussian
+elimination on the complex. Done in order of degree, the corrections are
+the zig-zag paths through the cancelled pairs. The pieces are in place:
+- the frame's levels;
+- the syzygies as `ResPolynomial`s, in the frame's Schreyer order;
+- the degree-zero maps (`DegreeZeroMapGenerator`), and pivots once project
+  21 step 5 is done.
+
+**Steps.**
+1. **Decide the interface.** What the engine returns: the matrices of the
+   minimal resolution per level, probably through `ResF4toM2Interface`,
+   which already makes `Matrix`es from the frame. And how the front end
+   gets it, through `minimize` on a nonminimal `freeResolution`, or as a
+   new strategy.
+2. Pivots from the rank computation (project 21).
+3. **Minimalize one pair of adjacent levels in one degree,** and compare
+   with `minimize` from Complexes on small examples.
+4. **All levels and degrees.** The order matters, since a cancellation
+   changes the maps on both sides.
+5. **Benchmark** against `minimize` and against computing the minimal
+   resolution directly (the default `res`). The goal is to be faster than
+   the direct computation on large examples.
+
+**Testing.**
+- The result is a complex: `dd^2 == 0`.
+- Its Betti numbers equal `minimalBetti`.
+- It resolves the same module: the homology is 0 except in degree 0, where
+  it is M. Or compare with `res M` up to isomorphism.
+- With the comparison map: it is a quasi-isomorphism to the nonminimal
+  resolution.
+
+---
+
 ## Housekeeping
 
 - Merge branch `fix-missing-override` before starting (see project 11), so
